@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/hn-pak"]
+resolver = "2"

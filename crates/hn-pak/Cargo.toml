@@ -1,0 +1,13 @@
+[package]
+name = "hn-pak"
+version = "0.1.0"
+edition = "2021"
+description = "Reader for old (v3) Unreal Engine 4 .pak archives, uncompressed and unencrypted"
+license = "GPL-3.0-or-later"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "hn-pak"
+path = "src/main.rs"

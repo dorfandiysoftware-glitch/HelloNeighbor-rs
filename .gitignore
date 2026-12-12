@@ -1,0 +1,5 @@
+target/
+extracted/
+*.pak
+*.uasset
+*.umap
