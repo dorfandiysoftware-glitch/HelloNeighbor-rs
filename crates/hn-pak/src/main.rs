@@ -4,7 +4,7 @@ use std::io::BufReader;
 use std::path::{Component, Path, PathBuf};
 
 fn usage() -> ! {
-    eprintln!("usage:\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
+    eprintln!("usage:\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
     std::process::exit(2)
 }
 
@@ -23,11 +23,36 @@ fn safe_join(dir: &Path, name: &str) -> Option<PathBuf> {
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     if a.len() < 2 { usage() }
+    fn show(data: &[u8]) {
+        match hn_pak::uasset::Package::parse(data) {
+            Err(e) => { eprintln!("{e}"); std::process::exit(1) }
+            Ok(p) => {
+                println!("legacy {} ue4 {} header {} flags {:#x} names {} imports {} exports {}", p.legacy_version, p.ue4_version, p.total_header_size, p.package_flags, p.names.len(), p.imports.len(), p.exports.len());
+                println!("-- exports (name | class | super | size)");
+                for e in &p.exports {
+                    println!("{} | {} | {} | {}", p.name(e.object_name), p.object(e.class_index), p.object(e.super_index), e.serial_size);
+                }
+                println!("-- imports (class | name)");
+                for i in &p.imports {
+                    println!("{} | {}", p.name(i.class_name), p.name(i.object_name));
+                }
+            }
+        }
+    }
     let open = |p: &str| -> Pak<BufReader<File>> {
         let f = File::open(p).unwrap_or_else(|e| { eprintln!("{p}: {e}"); std::process::exit(1) });
         Pak::open(BufReader::new(f)).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) })
     };
     match (a[0].as_str(), a.len()) {
+        ("asset", 2) => {
+            let d = std::fs::read(&a[1]).unwrap_or_else(|e| { eprintln!("{}: {e}", a[1]); std::process::exit(1) });
+            show(&d);
+        }
+        ("pak-asset", 3) => {
+            let mut p = open(&a[1]);
+            let d = p.read(&a[2]).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            show(&d);
+        }
         ("info", 2) => {
             let p = open(&a[1]);
             let enc = p.entries.iter().filter(|e| e.encrypted).count();
