@@ -4,7 +4,7 @@ use std::io::BufReader;
 use std::path::{Component, Path, PathBuf};
 
 fn usage() -> ! {
-    eprintln!("usage:\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
+    eprintln!("usage:\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
     std::process::exit(2)
 }
 
@@ -44,6 +44,17 @@ fn main() {
         Pak::open(BufReader::new(f)).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) })
     };
     match (a[0].as_str(), a.len()) {
+        ("strings", 3) | ("strings", 4) => {
+            let d = std::fs::read(&a[1]).unwrap_or_else(|e| { eprintln!("{}: {e}", a[1]); std::process::exit(1) });
+            let min = a.get(3).and_then(|x| x.parse().ok()).unwrap_or(4usize);
+            let f = a[2].to_lowercase();
+            let mut seen = std::collections::BTreeSet::new();
+            for s in hn_pak::strings::ascii(&d, min).into_iter().chain(hn_pak::strings::utf16(&d, min)) {
+                if s.to_lowercase().contains(&f) && seen.insert(s.clone()) {
+                    println!("{s}");
+                }
+            }
+        }
         ("asset", 2) => {
             let d = std::fs::read(&a[1]).unwrap_or_else(|e| { eprintln!("{}: {e}", a[1]); std::process::exit(1) });
             show(&d);
