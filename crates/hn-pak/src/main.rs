@@ -4,7 +4,7 @@ use std::io::BufReader;
 use std::path::{Component, Path, PathBuf};
 
 fn usage() -> ! {
-    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
+    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak pak-locs <file.pak> <name-in-pak> <name-or-class-filter>   (tab separated: name, class, Type, RelativeLocation, RelativeRotation)\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
     std::process::exit(2)
 }
 
@@ -37,6 +37,28 @@ fn main() {
             let (tags, err) = hn_pak::props::read_tags(d, &p);
             for t in &tags { println!("   {}: {} = {}", t.name, t.ty, hn_pak::props::describe(t, d, &p)); }
             if let Some(er) = err { println!("   (stopped: {er})"); }
+        }
+    }
+    // One line per matching actor: name, class, Type (if any) and world-ish position of its root component.
+    fn locs(data: &[u8], filter: &str) {
+        let p = match hn_pak::uasset::Package::parse(data) { Ok(p) => p, Err(e) => { eprintln!("{e}"); std::process::exit(1) } };
+        let f = filter.to_lowercase();
+        let fl = |v: Option<[f32; 3]>| v.map(|v| format!("({:.1}, {:.1}, {:.1})", v[0], v[1], v[2])).unwrap_or_else(|| "(default)".into());
+        for (i, e) in p.exports.iter().enumerate() {
+            let name = p.name(e.object_name);
+            let class = p.object(e.class_index);
+            if !(name.to_lowercase().contains(&f) || class.to_lowercase().contains(&f)) { continue }
+            let Some(d) = p.export_data(data, i) else { continue };
+            let (tags, _) = hn_pak::props::read_tags(d, &p);
+            let Some(root) = tags.iter().find(|t| t.name == "RootComponent" && t.ty == "ObjectProperty" && t.end - t.start == 4) else { continue };
+            let idx = i32::from_le_bytes(d[root.start..root.end].try_into().unwrap());
+            if idx <= 0 { continue }
+            let ci = (idx - 1) as usize;
+            let Some(cd) = p.export_data(data, ci) else { continue };
+            let (ct, _) = hn_pak::props::read_tags(cd, &p);
+            let ty = tags.iter().find(|t| t.name == "Type").map(|t| hn_pak::props::describe(t, d, &p)).unwrap_or_default();
+            let rot = ct.iter().find(|t| t.name == "RelativeRotation").map(|t| hn_pak::props::describe(t, cd, &p)).unwrap_or_default();
+            println!("{}\t{}\t{}\t{}\t{}", name, class, ty, fl(hn_pak::props::vector(&ct, cd, "RelativeLocation")), rot);
         }
     }
     fn classes(data: &[u8]) {
@@ -77,6 +99,11 @@ fn main() {
             let mut p = open(&a[1]);
             let d = p.read(&a[2]).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
             props(&d, a.get(3).map(String::as_str).unwrap_or(""), 40);
+        }
+        ("pak-locs", 4) => {
+            let mut p = open(&a[1]);
+            let d = p.read(&a[2]).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            locs(&d, &a[3]);
         }
         ("pak-classes", 3) => {
             let mut p = open(&a[1]);
