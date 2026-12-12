@@ -56,7 +56,7 @@ mod tests {
 
     #[test]
     fn finds_ascii_and_utf16_runs() {
-        let mut b = b"\x00\x01OnAnimationStep\x00ab\x00".to_vec();
+        let mut b = b"\x00\x01OnAnimationStep\x00ab\x00\x01".to_vec();
         b.extend("Sosed".encode_utf16().flat_map(|u| u.to_le_bytes()));
         b.extend([0, 0]);
         assert_eq!(ascii(&b, 6), vec!["OnAnimationStep".to_string()]);
