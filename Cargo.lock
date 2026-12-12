@@ -5,3 +5,7 @@ version = 4
 [[package]]
 name = "hn-pak"
 version = "0.1.0"
+
+[[package]]
+name = "neighbor-core"
+version = "0.1.0"

@@ -1,0 +1,6 @@
+[package]
+name = "neighbor-core"
+version = "0.1.0"
+edition = "2021"
+description = "Engine-independent behaviour core for an adaptive stealth-horror neighbour"
+license = "GPL-3.0-or-later"
