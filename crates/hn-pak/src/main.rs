@@ -4,7 +4,7 @@ use std::io::BufReader;
 use std::path::{Component, Path, PathBuf};
 
 fn usage() -> ! {
-    eprintln!("usage:\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
+    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
     std::process::exit(2)
 }
 
@@ -23,6 +23,31 @@ fn safe_join(dir: &Path, name: &str) -> Option<PathBuf> {
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     if a.len() < 2 { usage() }
+    fn props(data: &[u8], filter: &str, limit: usize) {
+        let p = match hn_pak::uasset::Package::parse(data) { Ok(p) => p, Err(e) => { eprintln!("{e}"); std::process::exit(1) } };
+        let f = filter.to_lowercase();
+        let mut shown = 0;
+        for (i, e) in p.exports.iter().enumerate() {
+            let name = p.name(e.object_name);
+            if !name.to_lowercase().contains(&f) { continue }
+            if shown >= limit { println!("... more matches omitted (use a narrower filter)"); break }
+            shown += 1;
+            println!("== [{}] {} : {} (outer {})", i, name, p.object(e.class_index), p.object(e.outer_index));
+            let Some(d) = p.export_data(data, i) else { println!("   <no data>"); continue };
+            let (tags, err) = hn_pak::props::read_tags(d, &p);
+            for t in &tags { println!("   {}: {} = {}", t.name, t.ty, hn_pak::props::describe(t, d, &p)); }
+            if let Some(er) = err { println!("   (stopped: {er})"); }
+        }
+    }
+    fn classes(data: &[u8]) {
+        let p = match hn_pak::uasset::Package::parse(data) { Ok(p) => p, Err(e) => { eprintln!("{e}"); std::process::exit(1) } };
+        let mut m: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        for e in &p.exports { *m.entry(p.object(e.class_index)).or_default() += 1; }
+        let mut v: Vec<_> = m.into_iter().collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1));
+        println!("exports {} imports {} names {}", p.exports.len(), p.imports.len(), p.names.len());
+        for (c, n) in v { println!("{n}\t{c}"); }
+    }
     fn show(data: &[u8]) {
         match hn_pak::uasset::Package::parse(data) {
             Err(e) => { eprintln!("{e}"); std::process::exit(1) }
@@ -44,6 +69,20 @@ fn main() {
         Pak::open(BufReader::new(f)).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) })
     };
     match (a[0].as_str(), a.len()) {
+        ("asset-props", 2) | ("asset-props", 3) => {
+            let d = std::fs::read(&a[1]).unwrap_or_else(|e| { eprintln!("{}: {e}", a[1]); std::process::exit(1) });
+            props(&d, a.get(2).map(String::as_str).unwrap_or(""), 40);
+        }
+        ("pak-props", 3) | ("pak-props", 4) => {
+            let mut p = open(&a[1]);
+            let d = p.read(&a[2]).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            props(&d, a.get(3).map(String::as_str).unwrap_or(""), 40);
+        }
+        ("pak-classes", 3) => {
+            let mut p = open(&a[1]);
+            let d = p.read(&a[2]).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            classes(&d);
+        }
         ("strings", 3) | ("strings", 4) => {
             let d = std::fs::read(&a[1]).unwrap_or_else(|e| { eprintln!("{}: {e}", a[1]); std::process::exit(1) });
             let min = a.get(3).and_then(|x| x.parse().ok()).unwrap_or(4usize);

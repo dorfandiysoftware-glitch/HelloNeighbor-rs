@@ -98,3 +98,20 @@ fn real_file() {
     let p = Package::parse(&b).unwrap();
     assert!(!p.exports.is_empty());
 }
+
+/// Optional check on a real file: properties of the sample neighbour blueprint parse to the end.
+/// `HN_UASSET=path cargo test -- --ignored`.
+#[test]
+#[ignore]
+fn real_file_properties() {
+    use hn_pak::props::{read_tags, vector};
+    let path = std::env::var("HN_UASSET").expect("set HN_UASSET");
+    let b = std::fs::read(path).unwrap();
+    let p = Package::parse(&b).unwrap();
+    for i in 0..p.exports.len() {
+        let d = p.export_data(&b, i).unwrap();
+        let (tags, err) = read_tags(d, &p);
+        assert!(err.is_none(), "export {i} stopped: {:?}", err.map(|e| e.to_string()));
+        let _ = (tags.len(), vector(&tags, d, "RelativeLocation"));
+    }
+}
