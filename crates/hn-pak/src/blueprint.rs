@@ -20,6 +20,8 @@ pub struct Component {
     pub parent: Option<String>,
     /// `true` for components that come from the class default object (native components).
     pub native: bool,
+    /// `Mobility` is `Movable` on this component.
+    pub movable: bool,
 }
 
 #[derive(Debug)]
@@ -68,6 +70,7 @@ pub fn parse(file: &[u8], pkg: &Package) -> Result<Blueprint, String> {
             scale: vector(&tags, d, "RelativeScale3D").unwrap_or([1.0; 3]),
             parent,
             native: outer_is_cdo,
+            movable: tags.iter().any(|t| t.name == "Mobility" && crate::props::describe(t, d, pkg).contains("Movable")),
         });
     }
     Ok(Blueprint { class_name, super_name, components })

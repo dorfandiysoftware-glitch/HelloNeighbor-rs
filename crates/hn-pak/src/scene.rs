@@ -33,7 +33,7 @@ impl Xf {
 }
 
 #[derive(Debug)]
-pub struct Placed { pub actor: String, pub class: String, pub component: String, pub mesh: String, pub xf: Xf, pub parent_chain: Vec<Xf> }
+pub struct Placed { pub dynamic: bool, pub actor: String, pub class: String, pub component: String, pub mesh: String, pub xf: Xf, pub parent_chain: Vec<Xf> }
 
 impl Placed {
     /// Full transform applied from the innermost component outwards.
@@ -45,7 +45,11 @@ impl Placed {
     pub fn location(&self) -> [f32; 3] { self.world([0.0; 3]) }
 }
 
-struct Local { mesh: Option<String>, xf: Xf, parent: Option<String> }
+struct Local { mesh: Option<String>, xf: Xf, parent: Option<String>, movable: bool }
+
+fn is_movable(tags: &[crate::props::Tag], d: &[u8], pkg: &Package) -> bool {
+    tags.iter().any(|t| t.name == "Mobility" && crate::props::describe(t, d, pkg).contains("Movable"))
+}
 
 fn xf_of(tags: &[crate::props::Tag], d: &[u8], base: Xf) -> Xf {
     Xf {
@@ -69,16 +73,17 @@ pub fn place(file: &[u8], pkg: &Package, blueprints: &HashMap<String, blueprint:
         let Some(rd) = pkg.export_data(file, root_i) else { continue };
         let (rtags, _) = read_tags(rd, pkg);
         let t_root = xf_of(&rtags, rd, Xf::ID);
+        let root_movable = is_movable(&rtags, rd, pkg);
 
         // Components of this actor as stored in the map.
-        let mut map_comps: HashMap<String, (Option<String>, Option<Xf>)> = HashMap::new();
+        let mut map_comps: HashMap<String, (Option<String>, Option<Xf>, bool)> = HashMap::new();
         for (ci, ce) in pkg.exports.iter().enumerate() {
             if ce.outer_index != ai as i32 + 1 || pkg.object(ce.class_index) != "import:StaticMeshComponent" { continue }
             let Some(cd) = pkg.export_data(file, ci) else { continue };
             let (ct, _) = read_tags(cd, pkg);
             let mesh = obj_ref(&ct, cd, "StaticMesh").filter(|&r| r != 0).map(|r| pkg.object_path(r));
             let has_xf = ["RelativeLocation", "RelativeRotation", "RelativeScale3D"].iter().any(|n| ct.iter().any(|t| t.name == *n));
-            map_comps.insert(pkg.name(ce.object_name), (mesh, has_xf.then(|| xf_of(&ct, cd, Xf::ID))));
+            map_comps.insert(pkg.name(ce.object_name), (mesh, has_xf.then(|| xf_of(&ct, cd, Xf::ID)), is_movable(&ct, cd, pkg)));
         }
 
         let mut locals: Vec<(String, Local)> = Vec::new();
@@ -89,11 +94,11 @@ pub fn place(file: &[u8], pkg: &Package, blueprints: &HashMap<String, blueprint:
                 let mesh = ov.and_then(|o| o.0.clone()).or_else(|| c.mesh.clone());
                 let base = Xf { loc: c.location, rot: c.rotation, scale: c.scale };
                 let xf = if c.name == root_name { Xf::ID } else { ov.and_then(|o| o.1).unwrap_or(base) };
-                locals.push((c.name.clone(), Local { mesh, xf, parent: c.parent.clone() }));
+                locals.push((c.name.clone(), Local { mesh, xf, parent: c.parent.clone(), movable: c.movable || ov.map_or(false, |o| o.2) }));
             }
         } else {
-            for (n, (mesh, xf)) in &map_comps {
-                locals.push((n.clone(), Local { mesh: mesh.clone(), xf: if *n == root_name { Xf::ID } else { xf.unwrap_or(Xf::ID) }, parent: None }));
+            for (n, (mesh, xf, mv)) in &map_comps {
+                locals.push((n.clone(), Local { mesh: mesh.clone(), xf: if *n == root_name { Xf::ID } else { xf.unwrap_or(Xf::ID) }, parent: None, movable: *mv }));
             }
         }
         let byname: HashMap<&str, &Local> = locals.iter().map(|(n, l)| (n.as_str(), l)).collect();
@@ -110,7 +115,7 @@ pub fn place(file: &[u8], pkg: &Package, blueprints: &HashMap<String, blueprint:
                 depth += 1;
             }
             chain.push(t_root);
-            out.push(Placed { actor: actor.clone(), class: class.clone(), component: name.clone(), mesh: mesh.clone(), xf: l.xf, parent_chain: chain });
+            out.push(Placed { dynamic: root_movable || l.movable, actor: actor.clone(), class: class.clone(), component: name.clone(), mesh: mesh.clone(), xf: l.xf, parent_chain: chain });
         }
     }
     out

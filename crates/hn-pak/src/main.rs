@@ -247,6 +247,9 @@ fn main() {
             let placed = hn_pak::scene::place(&map, &pkg, &bps);
             eprintln!("placed components: {}", placed.len());
             let mut cache: std::collections::HashMap<String, Option<hn_pak::stmesh::StaticMesh>> = Default::default();
+            let mut obj_dyn = String::from("# movable actors (pickups, doors, vehicles...), generated locally\n");
+            let mut base_dyn = 1usize;
+            let mut classes: std::collections::BTreeMap<(String, bool), usize> = Default::default();
             let (mut obj, mut base, mut shown, mut skipped_heavy, mut missing) = (String::from("# generated locally from the player's own game files\n"), 1usize, 0, std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
             for pl in &placed {
                 let z = pl.location()[2];
@@ -264,14 +267,21 @@ fn main() {
                 }
                 let Some(m) = cache[&pl.mesh].as_ref() else { continue };
                 if m.indices.len() / 3 > 40000 { skipped_heavy.insert(pl.mesh.clone()); continue }
-                obj += &format!("o {}__{}\n", pl.actor, pl.component);
-                for v in &m.positions { let w = pl.world(*v); obj += &format!("v {:.4} {:.4} {:.4}\n", w[0] * 0.01, -w[1] * 0.01, w[2] * 0.01); }
-                for t in m.indices.chunks(3) { obj += &format!("f {} {} {}\n", base + t[0] as usize, base + t[2] as usize, base + t[1] as usize); }
-                base += m.positions.len();
+                let (o, b) = if pl.dynamic { (&mut obj_dyn, &mut base_dyn) } else { (&mut obj, &mut base) };
+                *o += &format!("o {}__{}__{}\n", pl.class, pl.actor, pl.component);
+                for v in &m.positions { let w = pl.world(*v); *o += &format!("v {:.4} {:.4} {:.4}\n", w[0] * 0.01, -w[1] * 0.01, w[2] * 0.01); }
+                for t in m.indices.chunks(3) { *o += &format!("f {} {} {}\n", *b + t[0] as usize, *b + t[2] as usize, *b + t[1] as usize); }
+                *b += m.positions.len();
+                *classes.entry((pl.class.clone(), pl.dynamic)).or_default() += 1;
                 shown += 1;
             }
             std::fs::write(&a[2], obj).unwrap_or_else(|e| { eprintln!("{}: {e}", a[2]); std::process::exit(1) });
-            println!("wrote {} ({} meshes placed, {} vertices)", a[2], shown, base - 1);
+            let dyn_path = a[2].replace(".obj", "-dynamic.obj");
+            std::fs::write(&dyn_path, obj_dyn).unwrap_or_else(|e| { eprintln!("{dyn_path}: {e}"); std::process::exit(1) });
+            let tsv_path = a[2].replace(".obj", "-classes.tsv");
+            let tsv: String = classes.iter().map(|((c, d), n)| format!("{c}\t{}\t{n}\t{}\n", if *d { "movable" } else { "static" }, bps.get(c).map(|b| b.super_name.as_str()).unwrap_or("-"))).collect();
+            std::fs::write(&tsv_path, tsv).ok();
+            println!("wrote {} (static, {} vertices), {dyn_path} (movable, {} vertices), {tsv_path}; {} meshes placed", a[2], base - 1, base_dyn - 1, shown);
             for m in &skipped_heavy { println!("skipped heavy mesh: {m}"); }
             for m in &missing { println!("mesh not readable: {m}"); }
         }
