@@ -4,7 +4,7 @@ use std::io::BufReader;
 use std::path::{Component, Path, PathBuf};
 
 fn usage() -> ! {
-    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak mesh-info <file.uasset>   |   hn-pak mesh-obj <file.uasset> <out.obj>   (skeletal mesh, verified layout only)\n  hn-pak pak-locs <file.pak> <name-in-pak> <name-or-class-filter>   (tab separated: name, class, Type, RelativeLocation, RelativeRotation)\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
+    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak tex-png <file.uasset> <out.png>   (Texture2D, DXT1/DXT5, verified layout only)\n  hn-pak mesh-info <file.uasset>   |   hn-pak mesh-obj <file.uasset> <out.obj>   (skeletal mesh, verified layout only)\n  hn-pak pak-locs <file.pak> <name-in-pak> <name-or-class-filter>   (tab separated: name, class, Type, RelativeLocation, RelativeRotation)\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
     std::process::exit(2)
 }
 
@@ -136,6 +136,14 @@ fn main() {
                 for (i, x) in m.materials.iter().enumerate() { println!("material {i}: {x}"); }
                 for (i, b) in m.bones.iter().take(12).enumerate() { println!("bone {i}: {} parent {}", b.name, b.parent); }
             }
+        }
+        ("tex-png", 3) => {
+            // tex-png <file.uasset> <out.png>: largest mip of a Texture2D as PNG, for local viewing.
+            let d = std::fs::read(&a[1]).unwrap_or_else(|e| { eprintln!("{}: {e}", a[1]); std::process::exit(1) });
+            let p = hn_pak::uasset::Package::parse(&d).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            let t = hn_pak::texture::parse(&d, &p, 0).unwrap_or_else(|e| { eprintln!("texture: {e}"); std::process::exit(1) });
+            std::fs::write(&a[2], hn_pak::texture::png(t.width, t.height, &t.rgba)).unwrap_or_else(|e| { eprintln!("{}: {e}", a[2]); std::process::exit(1) });
+            println!("wrote {} ({}x{}, {})", a[2], t.width, t.height, t.format);
         }
         ("pak-classes", 3) => {
             let mut p = open(&a[1]);
