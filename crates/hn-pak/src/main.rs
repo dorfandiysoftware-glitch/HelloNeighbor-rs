@@ -254,7 +254,8 @@ fn main() {
             let mut obj_dyn = String::from("# movable (cutscene) actors, generated locally\n");
             let mut obj_items = String::from("# bodies of actors with Action/Electric/Apply components, generated locally\n");
             let mut obj_parts = String::from("# moving or breakable parts (drawers, doors, glass, levers), generated locally\n");
-            let (mut base_dyn, mut base_items, mut base_parts) = (1usize, 1usize, 1usize);
+            let mut obj_pick = String::from("# pickable / physics items, generated locally\n");
+            let (mut base_dyn, mut base_items, mut base_parts, mut base_pick) = (1usize, 1usize, 1usize, 1usize);
             let mut classes: std::collections::BTreeMap<(String, &'static str), usize> = Default::default();
             let (mut obj, mut base, mut shown, mut skipped_heavy, mut missing) = (String::from("# generated locally from the player's own game files\n"), 1usize, 0, std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
             for pl in &placed {
@@ -273,8 +274,8 @@ fn main() {
                 }
                 let Some(m) = cache[&pl.mesh].as_ref() else { continue };
                 if m.indices.len() / 3 > 40000 { skipped_heavy.insert(pl.mesh.clone()); continue }
-                let cat = if pl.dynamic { "cutscene" } else if pl.part { "parts" } else if pl.interactive { "interactive" } else { "static" };
-                let (o, b) = match cat { "cutscene" => (&mut obj_dyn, &mut base_dyn), "interactive" => (&mut obj_items, &mut base_items), "parts" => (&mut obj_parts, &mut base_parts), _ => (&mut obj, &mut base) };
+                let cat = if pl.dynamic { "cutscene" } else if pl.part { "parts" } else if pl.item { "items" } else if pl.interactive { "interactive" } else { "static" };
+                let (o, b) = match cat { "cutscene" => (&mut obj_dyn, &mut base_dyn), "interactive" => (&mut obj_items, &mut base_items), "items" => (&mut obj_pick, &mut base_pick), "parts" => (&mut obj_parts, &mut base_parts), _ => (&mut obj, &mut base) };
                 *o += &format!("o {}__{}__{}\n", pl.class, pl.actor, pl.component);
                 for v in &m.positions { let w = pl.world(*v); *o += &format!("v {:.4} {:.4} {:.4}\n", w[0] * 0.01, -w[1] * 0.01, w[2] * 0.01); }
                 for t in m.indices.chunks(3) { *o += &format!("f {} {} {}\n", *b + t[0] as usize, *b + t[2] as usize, *b + t[1] as usize); }
@@ -283,6 +284,8 @@ fn main() {
                 shown += 1;
             }
             std::fs::write(&a[2], obj).unwrap_or_else(|e| { eprintln!("{}: {e}", a[2]); std::process::exit(1) });
+            let pick_path = a[2].replace(".obj", "-items.obj");
+            std::fs::write(&pick_path, obj_pick).unwrap_or_else(|e| { eprintln!("{pick_path}: {e}"); std::process::exit(1) });
             let parts_path = a[2].replace(".obj", "-parts.obj");
             std::fs::write(&parts_path, obj_parts).unwrap_or_else(|e| { eprintln!("{parts_path}: {e}"); std::process::exit(1) });
             let items_path = a[2].replace(".obj", "-interactive.obj");
@@ -292,7 +295,7 @@ fn main() {
             let tsv_path = a[2].replace(".obj", "-classes.tsv");
             let tsv: String = classes.iter().map(|((c, d), n)| format!("{c}\t{d}\t{n}\t{}\n", bps.get(c).map(|b| b.super_name.as_str()).unwrap_or("-"))).collect();
             std::fs::write(&tsv_path, tsv).ok();
-            println!("wrote {} (static, {} vertices), {items_path} ({} vertices), {parts_path} ({} vertices), {dyn_path} ({} vertices), {tsv_path}; {} meshes placed", a[2], base - 1, base_items - 1, base_parts - 1, base_dyn - 1, shown);
+            println!("wrote {} (static, {} vertices), {items_path} ({} vertices), {parts_path} ({} vertices), {pick_path} ({} vertices), {dyn_path} ({} vertices), {tsv_path}; {} meshes placed", a[2], base - 1, base_items - 1, base_parts - 1, base_pick - 1, base_dyn - 1, shown);
             for m in &skipped_heavy { println!("skipped heavy mesh: {m}"); }
             for m in &missing { println!("mesh not readable: {m}"); }
         }

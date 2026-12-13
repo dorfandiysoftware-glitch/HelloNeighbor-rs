@@ -33,7 +33,7 @@ impl Xf {
 }
 
 #[derive(Debug)]
-pub struct Placed { pub interactive: bool, pub part: bool, pub dynamic: bool, pub actor: String, pub class: String, pub component: String, pub mesh: String, pub xf: Xf, pub parent_chain: Vec<Xf> }
+pub struct Placed { pub item: bool, pub interactive: bool, pub part: bool, pub dynamic: bool, pub actor: String, pub class: String, pub component: String, pub mesh: String, pub xf: Xf, pub parent_chain: Vec<Xf> }
 
 impl Placed {
     /// Full transform applied from the innermost component outwards.
@@ -87,6 +87,7 @@ pub fn place(file: &[u8], pkg: &Package, blueprints: &HashMap<String, blueprint:
         }
 
         let mut locals: Vec<(String, Local)> = Vec::new();
+        let item = blueprints.get(&class).map_or(false, |b| b.is_item());
         let interactive = blueprints.get(&class).map_or(false, |b| b.is_interactive());
         if let Some(bp) = blueprints.get(&class) {
             for c in &bp.components {
@@ -116,7 +117,7 @@ pub fn place(file: &[u8], pkg: &Package, blueprints: &HashMap<String, blueprint:
                 depth += 1;
             }
             chain.push(t_root);
-            out.push(Placed { interactive, part: blueprint::is_part_name(name), dynamic: root_movable || l.movable, actor: actor.clone(), class: class.clone(), component: name.clone(), mesh: mesh.clone(), xf: l.xf, parent_chain: chain });
+            out.push(Placed { item, interactive, part: blueprint::is_part_name(name), dynamic: root_movable || l.movable, actor: actor.clone(), class: class.clone(), component: name.clone(), mesh: mesh.clone(), xf: l.xf, parent_chain: chain });
         }
     }
     out

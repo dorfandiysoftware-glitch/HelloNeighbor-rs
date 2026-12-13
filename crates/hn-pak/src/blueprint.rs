@@ -92,3 +92,20 @@ pub fn is_part_name(n: &str) -> bool {
     let n = n.to_lowercase();
     n.starts_with("part") || n.ends_with("partcomponent") || n.starts_with("glassmesh") || n.starts_with("boardmesh") || n.starts_with("glassdestructible")
 }
+
+impl Blueprint {
+    /// Something the player can pick up or that is simulated as a physics body: the class sets a
+    /// `Handle`, `ItemIcon` or `FT_Physic` type on its FlatComponent, or its main mesh has a
+    /// `BodyInstance` larger than the plain collision-profile one (36 bytes, seen on fences/windows).
+    pub fn is_item(&self) -> bool {
+        self.components.iter().any(|c| {
+            (c.class == "FlatComponent" && (c.props.contains("Handle") || c.props.contains("ItemIcon") || c.props.contains("FT_Physic")))
+                || (c.class == "StaticMeshComponent" && !is_part_name(&c.name) && body_instance_size(&c.props).map_or(false, |n| n > 36))
+        })
+    }
+}
+
+fn body_instance_size(props: &str) -> Option<usize> {
+    let i = props.find("BodyInstance=<")? + "BodyInstance=<".len();
+    props[i..].split(' ').next()?.parse().ok()
+}
