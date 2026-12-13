@@ -25,7 +25,7 @@ pub struct Component {
 #[derive(Debug)]
 pub struct Blueprint { pub class_name: String, pub super_name: String, pub components: Vec<Component> }
 
-fn obj_ref(tags: &[Tag], d: &[u8], name: &str) -> Option<i32> {
+pub(crate) fn obj_ref(tags: &[Tag], d: &[u8], name: &str) -> Option<i32> {
     let t = tags.iter().find(|t| t.name == name && t.ty == "ObjectProperty" && t.end - t.start == 4)?;
     Some(i32::from_le_bytes(d[t.start..t.end].try_into().unwrap()))
 }

@@ -4,7 +4,7 @@ use std::io::BufReader;
 use std::path::{Component, Path, PathBuf};
 
 fn usage() -> ! {
-    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak pak-bps <file.pak>   (all Blueprints as TSV)\n  hn-pak bp-info <file.uasset>   (Blueprint class components with meshes and relative transforms)\n  hn-pak smesh-info <file.uasset>   |   hn-pak smesh-obj <file.uasset> <out.obj>   (static mesh LOD 0, verified layout only)\n  hn-pak pak-statics <file.pak> <name-in-pak>   (tab separated: actor, actor class, component, mesh path, location, rotation, scale, attach parent)\n  hn-pak anim-info <file.uasset>   |   hn-pak anim-json <file.uasset> <out.json>   (AnimSequence, verified layout only)\n  hn-pak mesh-json <file.uasset> <out.json>   (skeletal mesh data for local tooling)\n  hn-pak tex-png <file.uasset> <out.png>   (Texture2D, DXT1/DXT5, verified layout only)\n  hn-pak mesh-info <file.uasset>   |   hn-pak mesh-obj <file.uasset> <out.obj>   (skeletal mesh, verified layout only)\n  hn-pak pak-locs <file.pak> <name-in-pak> <name-or-class-filter>   (tab separated: name, class, Type, RelativeLocation, RelativeRotation)\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
+    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak pak-bps <file.pak>   (all Blueprints as TSV)\n  hn-pak pak-scene <file.pak> <out.obj> [minZ maxZ]   (level assembled into one OBJ)\n  hn-pak bp-info <file.uasset>   (Blueprint class components with meshes and relative transforms)\n  hn-pak smesh-info <file.uasset>   |   hn-pak smesh-obj <file.uasset> <out.obj>   (static mesh LOD 0, verified layout only)\n  hn-pak pak-statics <file.pak> <name-in-pak>   (tab separated: actor, actor class, component, mesh path, location, rotation, scale, attach parent)\n  hn-pak anim-info <file.uasset>   |   hn-pak anim-json <file.uasset> <out.json>   (AnimSequence, verified layout only)\n  hn-pak mesh-json <file.uasset> <out.json>   (skeletal mesh data for local tooling)\n  hn-pak tex-png <file.uasset> <out.png>   (Texture2D, DXT1/DXT5, verified layout only)\n  hn-pak mesh-info <file.uasset>   |   hn-pak mesh-obj <file.uasset> <out.obj>   (skeletal mesh, verified layout only)\n  hn-pak pak-locs <file.pak> <name-in-pak> <name-or-class-filter>   (tab separated: name, class, Type, RelativeLocation, RelativeRotation)\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
     std::process::exit(2)
 }
 
@@ -228,6 +228,52 @@ fn main() {
                 }
             }
             eprintln!("blueprints read: {ok}, failed: {skipped}");
+        }
+        ("pak-scene", 3) | ("pak-scene", 5) => {
+            // pak-scene <pak> <out.obj> [minZ maxZ]: whole level as one OBJ (cm -> m, Y mirrored for Blender).
+            let mut p = open(&a[1]);
+            let (zmin, zmax): (f32, f32) = if a.len() == 5 { (a[3].parse().unwrap(), a[4].parse().unwrap()) } else { (-1e9, 1e9) };
+            let names: Vec<String> = p.entries.iter().map(|e| e.name.clone()).collect();
+            let index: std::collections::HashMap<String, String> = names.iter().map(|n| (n.to_lowercase(), n.clone())).collect();
+            let mut bps = std::collections::HashMap::new();
+            for n in names.iter().filter(|n| n.ends_with(".uasset") && n.contains("/Objects/") || n.ends_with(".uasset") && n.contains("BP_")) {
+                let Ok(d) = p.read(n) else { continue };
+                let Ok(pkg) = hn_pak::uasset::Package::parse(&d) else { continue };
+                if let Ok(b) = hn_pak::blueprint::parse(&d, &pkg) { bps.insert(b.class_name.clone(), b); }
+            }
+            eprintln!("blueprints: {}", bps.len());
+            let map = p.read("HelloNeighborReborn/Content/Maps/Gameplay.umap").unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            let pkg = hn_pak::uasset::Package::parse(&map).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            let placed = hn_pak::scene::place(&map, &pkg, &bps);
+            eprintln!("placed components: {}", placed.len());
+            let mut cache: std::collections::HashMap<String, Option<hn_pak::stmesh::StaticMesh>> = Default::default();
+            let (mut obj, mut base, mut shown, mut skipped_heavy, mut missing) = (String::from("# generated locally from the player's own game files\n"), 1usize, 0, std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+            for pl in &placed {
+                let z = pl.location()[2];
+                if z < zmin || z > zmax { continue }
+                if !cache.contains_key(&pl.mesh) {
+                    let stem = pl.mesh.split('.').next().unwrap_or("").trim_start_matches("/Game/");
+                    let key = format!("helloneighborreborn/content/{}.uasset", stem).to_lowercase();
+                    let m = index.get(&key).and_then(|n| p.read(n).ok()).and_then(|d| {
+                        let pk = hn_pak::uasset::Package::parse(&d).ok()?;
+                        let i = pk.exports.iter().position(|e| pk.object(e.class_index).ends_with("StaticMesh"))?;
+                        hn_pak::stmesh::parse(&d, &pk, i).ok()
+                    });
+                    if m.is_none() { missing.insert(pl.mesh.clone()); }
+                    cache.insert(pl.mesh.clone(), m);
+                }
+                let Some(m) = cache[&pl.mesh].as_ref() else { continue };
+                if m.indices.len() / 3 > 40000 { skipped_heavy.insert(pl.mesh.clone()); continue }
+                obj += &format!("o {}__{}\n", pl.actor, pl.component);
+                for v in &m.positions { let w = pl.world(*v); obj += &format!("v {:.4} {:.4} {:.4}\n", w[0] * 0.01, -w[1] * 0.01, w[2] * 0.01); }
+                for t in m.indices.chunks(3) { obj += &format!("f {} {} {}\n", base + t[0] as usize, base + t[2] as usize, base + t[1] as usize); }
+                base += m.positions.len();
+                shown += 1;
+            }
+            std::fs::write(&a[2], obj).unwrap_or_else(|e| { eprintln!("{}: {e}", a[2]); std::process::exit(1) });
+            println!("wrote {} ({} meshes placed, {} vertices)", a[2], shown, base - 1);
+            for m in &skipped_heavy { println!("skipped heavy mesh: {m}"); }
+            for m in &missing { println!("mesh not readable: {m}"); }
         }
         ("bp-info", 2) => {
             // bp-info <file.uasset>: components of a Blueprint class with meshes and relative transforms.
