@@ -163,14 +163,34 @@ pub fn parse(file: &[u8], pkg: &Package, export: usize) -> Result<SkeletalMesh, 
 }
 
 impl SkeletalMesh {
-    /// Wavefront OBJ text (one group per section). For local viewing only.
-    pub fn to_obj(&self) -> String {
+    /// Texture file name expected next to the OBJ for a material slot: `skin_m` -> `skin_dif.png`.
+    pub fn texture_name(&self, material: usize) -> Option<String> {
+        let n = self.materials.get(material)?.strip_prefix("import:")?;
+        Some(format!("{}_dif.png", n.strip_suffix("_m").unwrap_or(n)))
+    }
+
+    /// Material library for `to_obj`: one material per used slot, diffuse (and alpha) from the PNG.
+    pub fn to_mtl(&self) -> String {
         use std::fmt::Write;
         let mut s = String::new();
+        for (i, _) in self.materials.iter().enumerate() {
+            let Some(tex) = self.texture_name(i) else { continue };
+            let _ = writeln!(s, "newmtl material{i}\nKd 1 1 1\nmap_Kd {tex}");
+            if tex.starts_with("hair") { let _ = writeln!(s, "map_d {tex}"); }
+            let _ = writeln!(s);
+        }
+        s
+    }
+
+    /// Wavefront OBJ text (one group per section). For local viewing only. `mtl` names the library file.
+    pub fn to_obj(&self, mtl: &str) -> String {
+        use std::fmt::Write;
+        let mut s = String::new();
+        let _ = writeln!(s, "mtllib {mtl}");
         for v in &self.vertices { let _ = writeln!(s, "v {} {} {}", v.pos[0], v.pos[1], v.pos[2]); }
         for v in &self.vertices { let _ = writeln!(s, "vt {} {}", v.uv[0], 1.0 - v.uv[1]); }
         for (i, sec) in self.sections.iter().enumerate() {
-            let _ = writeln!(s, "g section{}_material{}", i, sec.material);
+            let _ = writeln!(s, "g section{}_material{}\nusemtl material{}", i, sec.material, sec.material);
             for t in 0..sec.num_triangles as usize {
                 let b = sec.base_index as usize + t * 3;
                 let (a, c, d) = (self.indices[b] as usize + 1, self.indices[b + 1] as usize + 1, self.indices[b + 2] as usize + 1);

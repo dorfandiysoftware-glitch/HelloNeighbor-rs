@@ -127,8 +127,11 @@ fn main() {
             let p = hn_pak::uasset::Package::parse(&d).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
             let m = hn_pak::skmesh::parse(&d, &p, 0).unwrap_or_else(|e| { eprintln!("mesh: {e}"); std::process::exit(1) });
             if a[0] == "mesh-obj" {
-                std::fs::write(&a[2], m.to_obj()).unwrap_or_else(|e| { eprintln!("{}: {e}", a[2]); std::process::exit(1) });
-                println!("wrote {}", a[2]);
+                let mtl_path = std::path::Path::new(&a[2]).with_extension("mtl");
+                let mtl_name = mtl_path.file_name().unwrap().to_string_lossy().to_string();
+                std::fs::write(&a[2], m.to_obj(&mtl_name)).unwrap_or_else(|e| { eprintln!("{}: {e}", a[2]); std::process::exit(1) });
+                std::fs::write(&mtl_path, m.to_mtl()).unwrap_or_else(|e| { eprintln!("{}: {e}", mtl_path.display()); std::process::exit(1) });
+                println!("wrote {} and {} (put the *_dif.png textures next to them)", a[2], mtl_path.display());
             } else {
                 println!("vertices {} indices {} bones {} chunks {}", m.vertices.len(), m.indices.len(), m.bones.len(), m.chunks.len());
                 println!("bounds origin {:?} extent {:?}", m.bounds_origin, m.bounds_extent);
