@@ -22,6 +22,8 @@ pub struct Component {
     pub native: bool,
     /// `Mobility` is `Movable` on this component.
     pub movable: bool,
+    /// Names (and short values) of every property set on this component template, for inspection.
+    pub props: String,
 }
 
 #[derive(Debug)]
@@ -70,8 +72,23 @@ pub fn parse(file: &[u8], pkg: &Package) -> Result<Blueprint, String> {
             scale: vector(&tags, d, "RelativeScale3D").unwrap_or([1.0; 3]),
             parent,
             native: outer_is_cdo,
+            props: tags.iter().filter(|t| !matches!(t.name.as_str(), "RelativeLocation" | "RelativeRotation" | "RelativeScale3D")).map(|t| { let v = crate::props::describe(t, d, pkg); if v.len() > 30 { t.name.clone() } else { format!("{}={}", t.name, v) } }).collect::<Vec<_>>().join(","),
             movable: tags.iter().any(|t| t.name == "Mobility" && crate::props::describe(t, d, pkg).contains("Movable")),
         });
     }
     Ok(Blueprint { class_name, super_name, components })
+}
+
+impl Blueprint {
+    /// Has a gameplay component that the native code uses for interaction
+    /// (`ActionComponent`, `ElectricComponent`, `ApplyComponent`).
+    pub fn is_interactive(&self) -> bool {
+        self.components.iter().any(|c| matches!(c.class.as_str(), "ActionComponent" | "ElectricComponent" | "ApplyComponent"))
+    }
+}
+
+/// Components that are moving or breakable parts of an actor (drawers, doors, switch levers, glass, boards).
+pub fn is_part_name(n: &str) -> bool {
+    let n = n.to_lowercase();
+    n.starts_with("part") || n.ends_with("partcomponent") || n.starts_with("glassmesh") || n.starts_with("boardmesh") || n.starts_with("glassdestructible")
 }
