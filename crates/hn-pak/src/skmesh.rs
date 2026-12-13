@@ -163,6 +163,30 @@ pub fn parse(file: &[u8], pkg: &Package, export: usize) -> Result<SkeletalMesh, 
 }
 
 impl SkeletalMesh {
+    /// JSON for local tooling: bones (parent, reference pose), vertices, indices, chunk bone maps.
+    pub fn to_json(&self) -> String {
+        use std::fmt::Write;
+        let mut s = String::from("{\"bones\":[");
+        for (i, b) in self.bones.iter().enumerate() {
+            if i > 0 { s.push(','); }
+            let _ = write!(s, "{{\"name\":\"{}\",\"parent\":{},\"rot\":{:?},\"pos\":{:?},\"scale\":{:?}}}", b.name, b.parent, b.rotation, b.translation, b.scale);
+        }
+        s.push_str("],\"vertices\":[");
+        for (i, v) in self.vertices.iter().enumerate() {
+            if i > 0 { s.push(','); }
+            let _ = write!(s, "[{},{},{},{:?},{:?}]", v.pos[0], v.pos[1], v.pos[2], v.bones, v.weights);
+        }
+        s.push_str("],\"indices\":[");
+        s.push_str(&self.indices.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(","));
+        s.push_str("],\"chunks\":[");
+        for (i, c) in self.chunks.iter().enumerate() {
+            if i > 0 { s.push(','); }
+            let _ = write!(s, "{{\"base\":{},\"bone_map\":{:?}}}", c.base_vertex, c.bone_map);
+        }
+        s.push_str("]}");
+        s
+    }
+
     /// Texture file name expected next to the OBJ for a material slot: `skin_m` -> `skin_dif.png`.
     pub fn texture_name(&self, material: usize) -> Option<String> {
         let n = self.materials.get(material)?.strip_prefix("import:")?;

@@ -4,7 +4,7 @@ use std::io::BufReader;
 use std::path::{Component, Path, PathBuf};
 
 fn usage() -> ! {
-    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak tex-png <file.uasset> <out.png>   (Texture2D, DXT1/DXT5, verified layout only)\n  hn-pak mesh-info <file.uasset>   |   hn-pak mesh-obj <file.uasset> <out.obj>   (skeletal mesh, verified layout only)\n  hn-pak pak-locs <file.pak> <name-in-pak> <name-or-class-filter>   (tab separated: name, class, Type, RelativeLocation, RelativeRotation)\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
+    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak anim-info <file.uasset>   |   hn-pak anim-json <file.uasset> <out.json>   (AnimSequence, verified layout only)\n  hn-pak mesh-json <file.uasset> <out.json>   (skeletal mesh data for local tooling)\n  hn-pak tex-png <file.uasset> <out.png>   (Texture2D, DXT1/DXT5, verified layout only)\n  hn-pak mesh-info <file.uasset>   |   hn-pak mesh-obj <file.uasset> <out.obj>   (skeletal mesh, verified layout only)\n  hn-pak pak-locs <file.pak> <name-in-pak> <name-or-class-filter>   (tab separated: name, class, Type, RelativeLocation, RelativeRotation)\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
     std::process::exit(2)
 }
 
@@ -147,6 +147,27 @@ fn main() {
             let t = hn_pak::texture::parse(&d, &p, 0).unwrap_or_else(|e| { eprintln!("texture: {e}"); std::process::exit(1) });
             std::fs::write(&a[2], hn_pak::texture::png(t.width, t.height, &t.rgba)).unwrap_or_else(|e| { eprintln!("{}: {e}", a[2]); std::process::exit(1) });
             println!("wrote {} ({}x{}, {})", a[2], t.width, t.height, t.format);
+        }
+        ("anim-info", 2) | ("anim-json", 3) => {
+            // anim-info <file.uasset> | anim-json <file.uasset> <out.json>: AnimSequence summary / key dump for local tooling.
+            let d = std::fs::read(&a[1]).unwrap_or_else(|e| { eprintln!("{}: {e}", a[1]); std::process::exit(1) });
+            let p = hn_pak::uasset::Package::parse(&d).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            let an = hn_pak::anim::parse(&d, &p, 0).unwrap_or_else(|e| { eprintln!("anim: {e}"); std::process::exit(1) });
+            if a[0] == "anim-json" {
+                std::fs::write(&a[2], an.to_json()).unwrap_or_else(|e| { eprintln!("{}: {e}", a[2]); std::process::exit(1) });
+                println!("wrote {}", a[2]);
+            } else {
+                println!("frames {} length {}s tracks {} notifies-bytes {}", an.num_frames, an.length, an.tracks.len(), an.notifies);
+                let animated = an.tracks.iter().filter(|t| t.rot.len() > 1 || t.pos.len() > 1).count();
+                println!("animated tracks (more than one key): {animated}");
+            }
+        }
+        ("mesh-json", 3) => {
+            let d = std::fs::read(&a[1]).unwrap_or_else(|e| { eprintln!("{}: {e}", a[1]); std::process::exit(1) });
+            let p = hn_pak::uasset::Package::parse(&d).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            let m = hn_pak::skmesh::parse(&d, &p, 0).unwrap_or_else(|e| { eprintln!("mesh: {e}"); std::process::exit(1) });
+            std::fs::write(&a[2], m.to_json()).unwrap_or_else(|e| { eprintln!("{}: {e}", a[2]); std::process::exit(1) });
+            println!("wrote {}", a[2]);
         }
         ("pak-classes", 3) => {
             let mut p = open(&a[1]);

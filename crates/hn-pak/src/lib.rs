@@ -10,6 +10,7 @@
 //!   block size (u32);
 //! * at an entry's offset the same record repeats (with offset 0) and the data follows it.
 
+pub mod anim;
 pub mod props;
 pub mod skmesh;
 pub mod texture;

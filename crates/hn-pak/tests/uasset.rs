@@ -128,3 +128,15 @@ fn real_skeletal_mesh() {
     assert_eq!(m.bones.len(), 225);
     assert_eq!(m.sections.iter().map(|s| s.num_triangles).sum::<u32>() as usize * 3, m.indices.len());
 }
+
+/// Needs the user's own copy of an `AnimSequence` (Idle): `HN_ANIM=path cargo test -- --ignored`.
+#[test]
+#[ignore]
+fn real_anim_sequence() {
+    let path = std::env::var("HN_ANIM").expect("set HN_ANIM");
+    let d = std::fs::read(path).unwrap();
+    let p = hn_pak::uasset::Package::parse(&d).unwrap();
+    let a = hn_pak::anim::parse(&d, &p, 0).unwrap();
+    assert_eq!(a.num_frames, 35);
+    assert_eq!(a.tracks.len(), 225);
+}
