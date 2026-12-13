@@ -23,6 +23,13 @@ impl Xf {
          [sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp],
          [-(cr * sp * cy + sr * sy), cy * sr - cr * sp * sy, cr * cp]]
     }
+    /// Rotation only (for normals).
+    pub fn rotate(&self, v: [f32; 3]) -> [f32; 3] {
+        let a = self.axes();
+        let mut o = [0.0; 3];
+        for i in 0..3 { for k in 0..3 { o[k] += v[i] * a[i][k]; } }
+        o
+    }
     pub fn apply(&self, v: [f32; 3]) -> [f32; 3] {
         let a = self.axes();
         let s = [v[0] * self.scale[0], v[1] * self.scale[1], v[2] * self.scale[2]];
@@ -41,6 +48,15 @@ impl Placed {
         p = self.xf.apply(p);
         for x in &self.parent_chain { p = x.apply(p); }
         p
+    }
+    pub fn world_dir(&self, mut d: [f32; 3]) -> [f32; 3] {
+        d = self.xf.rotate(d);
+        for x in &self.parent_chain { d = x.rotate(d); }
+        d
+    }
+    /// Group used by the viewers: `cutscene`, `parts`, `items`, `interactive` or `static`.
+    pub fn category(&self) -> &'static str {
+        if self.dynamic { "cutscene" } else if self.part { "parts" } else if self.item { "items" } else if self.interactive { "interactive" } else { "static" }
     }
     pub fn location(&self) -> [f32; 3] { self.world([0.0; 3]) }
 }
@@ -142,4 +158,62 @@ mod tests {
         let x = Xf { loc: [1.0, 2.0, 3.0], rot: [0.0; 3], scale: [2.0, 2.0, 2.0] };
         assert!(close(x.apply([1.0, 1.0, 1.0]), [3.0, 4.0, 5.0]));
     }
+}
+
+/// Root transform of every actor whose class name contains `filter` (e.g. `BP_Sosed`, `PlayerStart`).
+pub fn actor_transforms(file: &[u8], pkg: &Package, filter: &str) -> Vec<(String, Xf)> {
+    let mut out = Vec::new();
+    for (ai, ae) in pkg.exports.iter().enumerate() {
+        if !pkg.object(ae.class_index).contains(filter) { continue }
+        let Some(ad) = pkg.export_data(file, ai) else { continue };
+        let (atags, _) = read_tags(ad, pkg);
+        let Some(root) = obj_ref(&atags, ad, "RootComponent").filter(|&r| r > 0) else { continue };
+        let Some(rd) = pkg.export_data(file, (root - 1) as usize) else { continue };
+        let (rtags, _) = read_tags(rd, pkg);
+        out.push((pkg.name(ae.object_name), xf_of(&rtags, rd, Xf::ID)));
+    }
+    out
+}
+
+/// Everything a viewer needs: placed meshes of the main level plus the decoded static meshes.
+pub struct Level {
+    pub placed: Vec<Placed>,
+    /// Mesh path -> decoded mesh (`None` when the mesh is an engine asset or could not be read).
+    pub meshes: HashMap<String, Option<crate::stmesh::StaticMesh>>,
+    pub player_start: Option<Xf>,
+    pub sosed: Option<Xf>,
+    pub skipped_heavy: Vec<String>,
+}
+
+pub fn load_level<R: std::io::Read + std::io::Seek>(pak: &mut crate::Pak<R>, map: &str, max_triangles: usize) -> Result<Level, String> {
+    let names: Vec<String> = pak.entries.iter().map(|e| e.name.clone()).collect();
+    let index: HashMap<String, String> = names.iter().map(|n| (n.to_lowercase(), n.clone())).collect();
+    let mut bps = HashMap::new();
+    for n in names.iter().filter(|n| n.ends_with(".uasset") && (n.contains("/Objects/") || n.contains("BP_"))) {
+        let Ok(d) = pak.read(n) else { continue };
+        let Ok(pkg) = Package::parse(&d) else { continue };
+        if let Ok(b) = blueprint::parse(&d, &pkg) { bps.insert(b.class_name.clone(), b); }
+    }
+    let data = pak.read(map).map_err(|e| e.to_string())?;
+    let pkg = Package::parse(&data).map_err(|e| e.to_string())?;
+    let placed = place(&data, &pkg, &bps);
+    let mut meshes = HashMap::new();
+    let mut skipped_heavy = Vec::new();
+    for pl in &placed {
+        if meshes.contains_key(&pl.mesh) { continue }
+        let stem = pl.mesh.split('.').next().unwrap_or("").trim_start_matches("/Game/");
+        let key = format!("helloneighborreborn/content/{stem}.uasset").to_lowercase();
+        let m = index.get(&key).and_then(|n| pak.read(n).ok()).and_then(|d| {
+            let pk = Package::parse(&d).ok()?;
+            let i = pk.exports.iter().position(|e| pk.object(e.class_index).ends_with("StaticMesh"))?;
+            crate::stmesh::parse(&d, &pk, i).ok()
+        });
+        let m = match m { Some(m) if m.indices.len() / 3 > max_triangles => { skipped_heavy.push(pl.mesh.clone()); None } other => other };
+        meshes.insert(pl.mesh.clone(), m);
+    }
+    Ok(Level {
+        placed, meshes, skipped_heavy,
+        player_start: actor_transforms(&data, &pkg, "PlayerStart").first().map(|x| x.1),
+        sosed: actor_transforms(&data, &pkg, "BP_Sosed").first().map(|x| x.1),
+    })
 }

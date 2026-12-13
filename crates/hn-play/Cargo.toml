@@ -1,0 +1,12 @@
+[package]
+name = "hn-play"
+version = "0.1.0"
+edition = "2021"
+description = "Bevy viewer/prototype that reads Hello Neighbor Alpha 1 assets straight from the player's own .pak"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+hn-pak = { path = "../hn-pak" }
+bevy = { version = "=0.15.3", default-features = false, features = [
+    "bevy_winit", "bevy_window", "bevy_asset", "bevy_render", "bevy_core_pipeline", "bevy_pbr", "multi_threaded", "x11",
+] }

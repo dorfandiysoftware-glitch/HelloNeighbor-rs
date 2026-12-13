@@ -5,13 +5,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --workspace
+      - run: cargo test -p hn-pak -p neighbor-core
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo build --release -p hn-pak
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p hn-pak -p hn-play
       - uses: actions/upload-artifact@v4
         with:
           name: hn-pak-windows
-          path: target/release/hn-pak.exe
+          path: |
+            target/release/hn-pak.exe
+            target/release/hn-play.exe
