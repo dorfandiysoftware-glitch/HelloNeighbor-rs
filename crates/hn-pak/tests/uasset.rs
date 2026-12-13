@@ -140,3 +140,18 @@ fn real_anim_sequence() {
     assert_eq!(a.num_frames, 35);
     assert_eq!(a.tracks.len(), 225);
 }
+
+/// Needs the user's own copy of a static mesh (`Cube`): `HN_STMESH=path cargo test -- --ignored`.
+#[test]
+#[ignore]
+fn real_static_mesh() {
+    let path = std::env::var("HN_STMESH").expect("set HN_STMESH");
+    let d = std::fs::read(path).unwrap();
+    let p = hn_pak::uasset::Package::parse(&d).unwrap();
+    let i = p.exports.iter().position(|e| p.object(e.class_index).ends_with("StaticMesh")).unwrap();
+    let m = hn_pak::stmesh::parse(&d, &p, i).unwrap();
+    assert_eq!(m.positions.len(), 54);
+    assert_eq!(m.indices.len(), 144);
+    let (lo, hi) = m.bounds();
+    assert_eq!((lo[0], hi[0]), (-50.0, 50.0));
+}

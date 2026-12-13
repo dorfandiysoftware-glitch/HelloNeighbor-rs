@@ -13,6 +13,7 @@
 pub mod anim;
 pub mod props;
 pub mod skmesh;
+pub mod stmesh;
 pub mod texture;
 pub mod strings;
 pub mod uasset;

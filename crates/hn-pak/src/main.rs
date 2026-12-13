@@ -4,7 +4,7 @@ use std::io::BufReader;
 use std::path::{Component, Path, PathBuf};
 
 fn usage() -> ! {
-    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak pak-statics <file.pak> <name-in-pak>   (tab separated: actor, actor class, component, mesh path, location, rotation, scale, attach parent)\n  hn-pak anim-info <file.uasset>   |   hn-pak anim-json <file.uasset> <out.json>   (AnimSequence, verified layout only)\n  hn-pak mesh-json <file.uasset> <out.json>   (skeletal mesh data for local tooling)\n  hn-pak tex-png <file.uasset> <out.png>   (Texture2D, DXT1/DXT5, verified layout only)\n  hn-pak mesh-info <file.uasset>   |   hn-pak mesh-obj <file.uasset> <out.obj>   (skeletal mesh, verified layout only)\n  hn-pak pak-locs <file.pak> <name-in-pak> <name-or-class-filter>   (tab separated: name, class, Type, RelativeLocation, RelativeRotation)\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
+    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak smesh-info <file.uasset>   |   hn-pak smesh-obj <file.uasset> <out.obj>   (static mesh LOD 0, verified layout only)\n  hn-pak pak-statics <file.pak> <name-in-pak>   (tab separated: actor, actor class, component, mesh path, location, rotation, scale, attach parent)\n  hn-pak anim-info <file.uasset>   |   hn-pak anim-json <file.uasset> <out.json>   (AnimSequence, verified layout only)\n  hn-pak mesh-json <file.uasset> <out.json>   (skeletal mesh data for local tooling)\n  hn-pak tex-png <file.uasset> <out.png>   (Texture2D, DXT1/DXT5, verified layout only)\n  hn-pak mesh-info <file.uasset>   |   hn-pak mesh-obj <file.uasset> <out.obj>   (skeletal mesh, verified layout only)\n  hn-pak pak-locs <file.pak> <name-in-pak> <name-or-class-filter>   (tab separated: name, class, Type, RelativeLocation, RelativeRotation)\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
     std::process::exit(2)
 }
 
@@ -190,6 +190,22 @@ fn main() {
             let mut p = open(&a[1]);
             let d = p.read(&a[2]).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
             statics(&d);
+        }
+        ("smesh-info", 2) | ("smesh-obj", 3) => {
+            // smesh-info <file.uasset> | smesh-obj <file.uasset> <out.obj>: static mesh summary / OBJ for local viewing.
+            let d = std::fs::read(&a[1]).unwrap_or_else(|e| { eprintln!("{}: {e}", a[1]); std::process::exit(1) });
+            let p = hn_pak::uasset::Package::parse(&d).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            let i = p.exports.iter().position(|e| p.object(e.class_index).ends_with("StaticMesh")).unwrap_or_else(|| { eprintln!("no StaticMesh export"); std::process::exit(1) });
+            let m = hn_pak::stmesh::parse(&d, &p, i).unwrap_or_else(|e| { eprintln!("static mesh: {e}"); std::process::exit(1) });
+            if a[0] == "smesh-obj" {
+                std::fs::write(&a[2], m.to_obj()).unwrap_or_else(|e| { eprintln!("{}: {e}", a[2]); std::process::exit(1) });
+                println!("wrote {}", a[2]);
+            } else {
+                let (lo, hi) = m.bounds();
+                println!("vertices {} triangles {} sections {}", m.positions.len(), m.indices.len() / 3, m.sections.len());
+                println!("bounds {:?} .. {:?}", lo, hi);
+                for (i, s) in m.sections.iter().enumerate() { println!("section {i}: material {} first {} triangles {}", s.material, s.first_index, s.num_triangles); }
+            }
         }
         ("pak-classes", 3) => {
             let mut p = open(&a[1]);
