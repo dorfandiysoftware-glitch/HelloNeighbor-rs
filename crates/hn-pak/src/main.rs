@@ -4,7 +4,7 @@ use std::io::BufReader;
 use std::path::{Component, Path, PathBuf};
 
 fn usage() -> ! {
-    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak pak-bps <file.pak>   (all Blueprints as TSV)\n  hn-pak pak-scene <file.pak> <out.obj> [minZ maxZ]   (level assembled into one OBJ)\n  hn-pak pak-bpcode <file.pak>   (functions/variables declared by every Blueprint)\n  hn-pak bp-info <file.uasset>   (Blueprint class components with meshes and relative transforms)\n  hn-pak smesh-info <file.uasset>   |   hn-pak smesh-obj <file.uasset> <out.obj>   (static mesh LOD 0, verified layout only)\n  hn-pak pak-statics <file.pak> <name-in-pak>   (tab separated: actor, actor class, component, mesh path, location, rotation, scale, attach parent)\n  hn-pak anim-info <file.uasset>   |   hn-pak anim-json <file.uasset> <out.json>   (AnimSequence, verified layout only)\n  hn-pak mesh-json <file.uasset> <out.json>   (skeletal mesh data for local tooling)\n  hn-pak tex-png <file.uasset> <out.png>   (Texture2D, DXT1/DXT5, verified layout only)\n  hn-pak mesh-info <file.uasset>   |   hn-pak mesh-obj <file.uasset> <out.obj>   (skeletal mesh, verified layout only)\n  hn-pak pak-locs <file.pak> <name-in-pak> <name-or-class-filter>   (tab separated: name, class, Type, RelativeLocation, RelativeRotation)\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
+    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak pak-bps <file.pak>   (all Blueprints as TSV)\n  hn-pak pak-scene <file.pak> <out.obj> [minZ maxZ]   (level assembled into one OBJ)\n  hn-pak pak-natives <file.pak>   (native classes/functions/properties that assets reference)\n  hn-pak pak-bpcode <file.pak>   (functions/variables declared by every Blueprint)\n  hn-pak bp-info <file.uasset>   (Blueprint class components with meshes and relative transforms)\n  hn-pak smesh-info <file.uasset>   |   hn-pak smesh-obj <file.uasset> <out.obj>   (static mesh LOD 0, verified layout only)\n  hn-pak pak-statics <file.pak> <name-in-pak>   (tab separated: actor, actor class, component, mesh path, location, rotation, scale, attach parent)\n  hn-pak anim-info <file.uasset>   |   hn-pak anim-json <file.uasset> <out.json>   (AnimSequence, verified layout only)\n  hn-pak mesh-json <file.uasset> <out.json>   (skeletal mesh data for local tooling)\n  hn-pak tex-png <file.uasset> <out.png>   (Texture2D, DXT1/DXT5, verified layout only)\n  hn-pak mesh-info <file.uasset>   |   hn-pak mesh-obj <file.uasset> <out.obj>   (skeletal mesh, verified layout only)\n  hn-pak pak-locs <file.pak> <name-in-pak> <name-or-class-filter>   (tab separated: name, class, Type, RelativeLocation, RelativeRotation)\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
     std::process::exit(2)
 }
 
@@ -295,6 +295,26 @@ fn main() {
             println!("wrote {} (static, {} vertices), {items_path} ({} vertices), {parts_path} ({} vertices), {dyn_path} ({} vertices), {tsv_path}; {} meshes placed", a[2], base - 1, base_items - 1, base_parts - 1, base_dyn - 1, shown);
             for m in &skipped_heavy { println!("skipped heavy mesh: {m}"); }
             for m in &missing { println!("mesh not readable: {m}"); }
+        }
+        ("pak-natives", 2) => {
+            // pak-natives <file.pak>: every reference from any asset to native game code (/Script/HelloNeighborReborn):
+            // native classes, their functions and properties that Blueprints use. Output: kind, native path, number of assets.
+            let mut p = open(&a[1]);
+            let names: Vec<String> = p.entries.iter().filter(|e| e.name.ends_with(".uasset") || e.name.ends_with(".umap")).map(|e| e.name.clone()).collect();
+            let mut seen: std::collections::BTreeMap<(String, String), usize> = Default::default();
+            for n in names {
+                let Ok(d) = p.read(&n) else { continue };
+                let Ok(pkg) = hn_pak::uasset::Package::parse(&d) else { continue };
+                let mut local = std::collections::BTreeSet::new();
+                for i in 0..pkg.imports.len() {
+                    let path = pkg.object_path(-(i as i32) - 1);
+                    if path.starts_with("/Script/HelloNeighborReborn") {
+                        local.insert((pkg.name(pkg.imports[i].class_name), path));
+                    }
+                }
+                for k in local { *seen.entry(k).or_default() += 1; }
+            }
+            for ((kind, path), n) in seen { println!("{kind}\t{path}\t{n}"); }
         }
         ("pak-bpcode", 2) => {
             // pak-bpcode <file.pak>: TSV of what every Blueprint class declares: asset, parent class,
