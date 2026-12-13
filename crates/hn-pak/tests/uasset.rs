@@ -115,3 +115,16 @@ fn real_file_properties() {
         let _ = (tags.len(), vector(&tags, d, "RelativeLocation"));
     }
 }
+
+/// Needs the user's own copy of `neighbour_lowpoly.uasset`: `HN_MESH=path cargo test -- --ignored`.
+#[test]
+#[ignore]
+fn real_skeletal_mesh() {
+    let path = std::env::var("HN_MESH").expect("set HN_MESH");
+    let d = std::fs::read(path).unwrap();
+    let p = hn_pak::uasset::Package::parse(&d).unwrap();
+    let m = hn_pak::skmesh::parse(&d, &p, 0).unwrap();
+    assert_eq!(m.vertices.len(), 9318);
+    assert_eq!(m.bones.len(), 225);
+    assert_eq!(m.sections.iter().map(|s| s.num_triangles).sum::<u32>() as usize * 3, m.indices.len());
+}

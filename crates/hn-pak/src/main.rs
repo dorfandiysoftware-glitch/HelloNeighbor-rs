@@ -4,7 +4,7 @@ use std::io::BufReader;
 use std::path::{Component, Path, PathBuf};
 
 fn usage() -> ! {
-    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak pak-locs <file.pak> <name-in-pak> <name-or-class-filter>   (tab separated: name, class, Type, RelativeLocation, RelativeRotation)\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
+    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak mesh-info <file.uasset>   |   hn-pak mesh-obj <file.uasset> <out.obj>   (skeletal mesh, verified layout only)\n  hn-pak pak-locs <file.pak> <name-in-pak> <name-or-class-filter>   (tab separated: name, class, Type, RelativeLocation, RelativeRotation)\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
     std::process::exit(2)
 }
 
@@ -104,6 +104,38 @@ fn main() {
             let mut p = open(&a[1]);
             let d = p.read(&a[2]).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
             locs(&d, &a[3]);
+        }
+        ("asset-hex", 4) | ("asset-hex", 5) => {
+            // asset-hex <file.uasset> <export> <skip-after-props> [len]: hexdump of export data after its property list.
+            let d = std::fs::read(&a[1]).unwrap_or_else(|e| { eprintln!("{}: {e}", a[1]); std::process::exit(1) });
+            let p = hn_pak::uasset::Package::parse(&d).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            let i: usize = a[2].parse().unwrap();
+            let ed = p.export_data(&d, i).expect("no data");
+            let (tags, _) = hn_pak::props::read_tags(ed, &p);
+            let base = tags.last().map(|t| t.end).unwrap_or(0) + 8;
+            let skip: usize = a[3].parse().unwrap();
+            let len: usize = a.get(4).and_then(|x| x.parse().ok()).unwrap_or(256);
+            println!("props end at {} (export size {})", base, ed.len());
+            let from = base + skip;
+            for (n, ch) in ed[from..(from + len).min(ed.len())].chunks(16).enumerate() {
+                println!("{:08x}  {}", from + n * 16, ch.iter().map(|b| format!("{:02x}", b)).collect::<Vec<_>>().join(" "));
+            }
+        }
+        ("mesh-info", 2) | ("mesh-obj", 3) => {
+            // mesh-info <file.uasset> | mesh-obj <file.uasset> <out.obj>: skeletal mesh summary / OBJ for local viewing.
+            let d = std::fs::read(&a[1]).unwrap_or_else(|e| { eprintln!("{}: {e}", a[1]); std::process::exit(1) });
+            let p = hn_pak::uasset::Package::parse(&d).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            let m = hn_pak::skmesh::parse(&d, &p, 0).unwrap_or_else(|e| { eprintln!("mesh: {e}"); std::process::exit(1) });
+            if a[0] == "mesh-obj" {
+                std::fs::write(&a[2], m.to_obj()).unwrap_or_else(|e| { eprintln!("{}: {e}", a[2]); std::process::exit(1) });
+                println!("wrote {}", a[2]);
+            } else {
+                println!("vertices {} indices {} bones {} chunks {}", m.vertices.len(), m.indices.len(), m.bones.len(), m.chunks.len());
+                println!("bounds origin {:?} extent {:?}", m.bounds_origin, m.bounds_extent);
+                for (i, s) in m.sections.iter().enumerate() { println!("section {i}: material {} base {} triangles {}", s.material, s.base_index, s.num_triangles); }
+                for (i, x) in m.materials.iter().enumerate() { println!("material {i}: {x}"); }
+                for (i, b) in m.bones.iter().take(12).enumerate() { println!("bone {i}: {} parent {}", b.name, b.parent); }
+            }
         }
         ("pak-classes", 3) => {
             let mut p = open(&a[1]);
