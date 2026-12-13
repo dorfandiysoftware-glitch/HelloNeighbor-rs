@@ -4,7 +4,7 @@ use std::io::BufReader;
 use std::path::{Component, Path, PathBuf};
 
 fn usage() -> ! {
-    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak anim-info <file.uasset>   |   hn-pak anim-json <file.uasset> <out.json>   (AnimSequence, verified layout only)\n  hn-pak mesh-json <file.uasset> <out.json>   (skeletal mesh data for local tooling)\n  hn-pak tex-png <file.uasset> <out.png>   (Texture2D, DXT1/DXT5, verified layout only)\n  hn-pak mesh-info <file.uasset>   |   hn-pak mesh-obj <file.uasset> <out.obj>   (skeletal mesh, verified layout only)\n  hn-pak pak-locs <file.pak> <name-in-pak> <name-or-class-filter>   (tab separated: name, class, Type, RelativeLocation, RelativeRotation)\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
+    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak pak-statics <file.pak> <name-in-pak>   (tab separated: actor, actor class, component, mesh path, location, rotation, scale, attach parent)\n  hn-pak anim-info <file.uasset>   |   hn-pak anim-json <file.uasset> <out.json>   (AnimSequence, verified layout only)\n  hn-pak mesh-json <file.uasset> <out.json>   (skeletal mesh data for local tooling)\n  hn-pak tex-png <file.uasset> <out.png>   (Texture2D, DXT1/DXT5, verified layout only)\n  hn-pak mesh-info <file.uasset>   |   hn-pak mesh-obj <file.uasset> <out.obj>   (skeletal mesh, verified layout only)\n  hn-pak pak-locs <file.pak> <name-in-pak> <name-or-class-filter>   (tab separated: name, class, Type, RelativeLocation, RelativeRotation)\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
     std::process::exit(2)
 }
 
@@ -59,6 +59,23 @@ fn main() {
             let ty = tags.iter().find(|t| t.name == "Type").map(|t| hn_pak::props::describe(t, d, &p)).unwrap_or_default();
             let rot = ct.iter().find(|t| t.name == "RelativeRotation").map(|t| hn_pak::props::describe(t, cd, &p)).unwrap_or_default();
             println!("{}\t{}\t{}\t{}\t{}", name, class, ty, fl(hn_pak::props::vector(&ct, cd, "RelativeLocation")), rot);
+        }
+    }
+    // One line per StaticMeshComponent: owner actor, component, mesh path, relative location/rotation/scale, attach parent.
+    fn statics(data: &[u8]) {
+        let p = match hn_pak::uasset::Package::parse(data) { Ok(p) => p, Err(e) => { eprintln!("{e}"); std::process::exit(1) } };
+        for (i, e) in p.exports.iter().enumerate() {
+            if !p.object(e.class_index).ends_with("StaticMeshComponent") { continue }
+            let Some(d) = p.export_data(data, i) else { continue };
+            let (tags, _) = hn_pak::props::read_tags(d, &p);
+            let get = |n: &str| tags.iter().find(|t| t.name == n).map(|t| hn_pak::props::describe(t, d, &p)).unwrap_or_default();
+            let obj = |n: &str| tags.iter().find(|t| t.name == n && t.ty == "ObjectProperty" && t.end - t.start == 4)
+                .map(|t| p.object_path(i32::from_le_bytes(d[t.start..t.end].try_into().unwrap()))).unwrap_or_default();
+            let loc = hn_pak::props::vector(&tags, d, "RelativeLocation").map(|v| format!("({:.1}, {:.1}, {:.1})", v[0], v[1], v[2])).unwrap_or_default();
+            let scale = hn_pak::props::vector(&tags, d, "RelativeScale3D").map(|v| format!("({:.3}, {:.3}, {:.3})", v[0], v[1], v[2])).unwrap_or_default();
+            let owner = if e.outer_index > 0 { p.name(p.exports[(e.outer_index - 1) as usize].object_name) } else { String::new() };
+            let owner_class = if e.outer_index > 0 { p.object(p.exports[(e.outer_index - 1) as usize].class_index) } else { String::new() };
+            println!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", owner, owner_class, p.name(e.object_name), obj("StaticMesh"), loc, get("RelativeRotation"), scale, obj("AttachParent"));
         }
     }
     fn classes(data: &[u8]) {
@@ -168,6 +185,11 @@ fn main() {
             let m = hn_pak::skmesh::parse(&d, &p, 0).unwrap_or_else(|e| { eprintln!("mesh: {e}"); std::process::exit(1) });
             std::fs::write(&a[2], m.to_json()).unwrap_or_else(|e| { eprintln!("{}: {e}", a[2]); std::process::exit(1) });
             println!("wrote {}", a[2]);
+        }
+        ("pak-statics", 3) => {
+            let mut p = open(&a[1]);
+            let d = p.read(&a[2]).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            statics(&d);
         }
         ("pak-classes", 3) => {
             let mut p = open(&a[1]);

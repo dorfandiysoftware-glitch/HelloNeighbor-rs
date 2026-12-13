@@ -196,6 +196,31 @@ impl Package {
         }
     }
 
+    /// Full path of an object: imports are followed through their outer packages, exports through
+    /// their outers, e.g. `/Game/Objects/Meshes/bed.bed`.
+    pub fn object_path(&self, index: i32) -> String {
+        let mut parts = Vec::new();
+        let mut cur = index;
+        for _ in 0..16 {
+            match cur {
+                0 => break,
+                i if i < 0 => match self.imports.get((-i - 1) as usize) {
+                    Some(x) => { parts.push(self.name(x.object_name)); cur = x.outer; }
+                    None => { parts.push("<bad import>".into()); break }
+                },
+                i => match self.exports.get((i - 1) as usize) {
+                    Some(x) => { parts.push(self.name(x.object_name)); cur = x.outer_index; }
+                    None => { parts.push("<bad export>".into()); break }
+                },
+            }
+        }
+        parts.reverse();
+        let mut out = parts.join(".");
+        // package imports already start with '/', so the first separator is spurious
+        if out.starts_with('/') { if let Some(pos) = out.find('.') { out.replace_range(pos..pos + 1, "."); } }
+        out
+    }
+
     /// The serialized bytes of export `i`, taken from the whole file.
     pub fn export_data<'a>(&self, file: &'a [u8], i: usize) -> Option<&'a [u8]> {
         let e = self.exports.get(i)?;
