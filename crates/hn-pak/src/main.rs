@@ -4,7 +4,7 @@ use std::io::BufReader;
 use std::path::{Component, Path, PathBuf};
 
 fn usage() -> ! {
-    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak smesh-info <file.uasset>   |   hn-pak smesh-obj <file.uasset> <out.obj>   (static mesh LOD 0, verified layout only)\n  hn-pak pak-statics <file.pak> <name-in-pak>   (tab separated: actor, actor class, component, mesh path, location, rotation, scale, attach parent)\n  hn-pak anim-info <file.uasset>   |   hn-pak anim-json <file.uasset> <out.json>   (AnimSequence, verified layout only)\n  hn-pak mesh-json <file.uasset> <out.json>   (skeletal mesh data for local tooling)\n  hn-pak tex-png <file.uasset> <out.png>   (Texture2D, DXT1/DXT5, verified layout only)\n  hn-pak mesh-info <file.uasset>   |   hn-pak mesh-obj <file.uasset> <out.obj>   (skeletal mesh, verified layout only)\n  hn-pak pak-locs <file.pak> <name-in-pak> <name-or-class-filter>   (tab separated: name, class, Type, RelativeLocation, RelativeRotation)\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
+    eprintln!("usage:\n  hn-pak asset-props <file.uasset> [export-name-filter]\n  hn-pak pak-props <file.pak> <name-in-pak> [export-name-filter]\n  hn-pak pak-classes <file.pak> <name-in-pak>\n  hn-pak pak-bps <file.pak>   (all Blueprints as TSV)\n  hn-pak bp-info <file.uasset>   (Blueprint class components with meshes and relative transforms)\n  hn-pak smesh-info <file.uasset>   |   hn-pak smesh-obj <file.uasset> <out.obj>   (static mesh LOD 0, verified layout only)\n  hn-pak pak-statics <file.pak> <name-in-pak>   (tab separated: actor, actor class, component, mesh path, location, rotation, scale, attach parent)\n  hn-pak anim-info <file.uasset>   |   hn-pak anim-json <file.uasset> <out.json>   (AnimSequence, verified layout only)\n  hn-pak mesh-json <file.uasset> <out.json>   (skeletal mesh data for local tooling)\n  hn-pak tex-png <file.uasset> <out.png>   (Texture2D, DXT1/DXT5, verified layout only)\n  hn-pak mesh-info <file.uasset>   |   hn-pak mesh-obj <file.uasset> <out.obj>   (skeletal mesh, verified layout only)\n  hn-pak pak-locs <file.pak> <name-in-pak> <name-or-class-filter>   (tab separated: name, class, Type, RelativeLocation, RelativeRotation)\n  hn-pak strings <file> <filter> [min-len]   (case-insensitive substring; unique lines)\n  hn-pak asset <file.uasset>\n  hn-pak pak-asset <file.pak> <name-in-pak>\n  hn-pak info <file.pak>\n  hn-pak list <file.pak> [prefix]\n  hn-pak extract <file.pak> <name-in-pak> <output-file>\n  hn-pak extract-all <file.pak> <prefix> <output-dir>");
     std::process::exit(2)
 }
 
@@ -205,6 +205,38 @@ fn main() {
                 println!("vertices {} triangles {} sections {}", m.positions.len(), m.indices.len() / 3, m.sections.len());
                 println!("bounds {:?} .. {:?}", lo, hi);
                 for (i, s) in m.sections.iter().enumerate() { println!("section {i}: material {} first {} triangles {}", s.material, s.first_index, s.num_triangles); }
+            }
+        }
+        ("pak-bps", 2) => {
+            // pak-bps <file.pak>: TSV of every Blueprint class in the pak with its components.
+            // Columns: asset, class, super, component, component class, mesh, location, rotation, scale, parent, origin.
+            let mut p = open(&a[1]);
+            let names: Vec<String> = p.entries.iter().filter(|e| e.name.ends_with(".uasset")).map(|e| e.name.clone()).collect();
+            let (mut ok, mut skipped) = (0, 0);
+            for n in names {
+                let Ok(d) = p.read(&n) else { continue };
+                let Ok(pkg) = hn_pak::uasset::Package::parse(&d) else { continue };
+                if !pkg.exports.iter().any(|e| pkg.object(e.class_index).ends_with("BlueprintGeneratedClass")) { continue }
+                match hn_pak::blueprint::parse(&d, &pkg) {
+                    Ok(b) => {
+                        ok += 1;
+                        for c in &b.components {
+                            println!("{n}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{:?}\t{:?}\t{}\t{}", b.class_name, b.super_name, c.name, c.class, c.mesh.as_deref().unwrap_or("-"), c.location, c.rotation, c.scale, c.parent.as_deref().unwrap_or("root"), if c.native { "native" } else { "scs" });
+                        }
+                    }
+                    Err(e) => { skipped += 1; eprintln!("{n}: {e}"); }
+                }
+            }
+            eprintln!("blueprints read: {ok}, failed: {skipped}");
+        }
+        ("bp-info", 2) => {
+            // bp-info <file.uasset>: components of a Blueprint class with meshes and relative transforms.
+            let d = std::fs::read(&a[1]).unwrap_or_else(|e| { eprintln!("{}: {e}", a[1]); std::process::exit(1) });
+            let p = hn_pak::uasset::Package::parse(&d).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            let b = hn_pak::blueprint::parse(&d, &p).unwrap_or_else(|e| { eprintln!("blueprint: {e}"); std::process::exit(1) });
+            println!("class {} super {}", b.class_name, b.super_name);
+            for c in &b.components {
+                println!("{}\t{}\t{}\t{:?}\t{:?}\t{:?}\tparent={}\t{}", c.name, c.class, c.mesh.as_deref().unwrap_or("-"), c.location, c.rotation, c.scale, c.parent.as_deref().unwrap_or("root"), if c.native { "native" } else { "scs" });
             }
         }
         ("pak-classes", 3) => {

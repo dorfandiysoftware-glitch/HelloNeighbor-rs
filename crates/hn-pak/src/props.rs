@@ -139,3 +139,10 @@ pub fn vector(tags: &[Tag], data: &[u8], name: &str) -> Option<[f32; 3]> {
     let v = &data[t.start..t.end];
     Some([f32_at(v, 0)?, f32_at(v, 4)?, f32_at(v, 8)?])
 }
+
+/// `(pitch, yaw, roll)` in degrees of a Rotator struct property with this name, if present.
+pub fn rotator(tags: &[Tag], data: &[u8], name: &str) -> Option<[f32; 3]> {
+    let t = tags.iter().find(|t| t.name == name && t.ty == "StructProperty" && t.extra == "Rotator")?;
+    let v = &data[t.start..t.end];
+    Some([f32_at(v, 0)?, f32_at(v, 4)?, f32_at(v, 8)?])
+}
