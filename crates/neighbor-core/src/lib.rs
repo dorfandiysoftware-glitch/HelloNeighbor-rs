@@ -397,3 +397,79 @@ mod tests {
         assert_eq!(run(11), run(11));
     }
 }
+
+/// How aware the neighbour is of the player. Behaviour read from the original's per-tick check
+/// (described here in my own words): a "visibility" number in 0..=1 says how much of the player the
+/// neighbour currently sees. Three levels follow from it, matching the modes Idle / Hunt / Attack.
+pub mod awareness {
+    /// Visibility above this jumps straight to `Alert` (measured from the original's constant).
+    pub const ALERT_AT: f32 = 0.64;
+    /// Seconds of continuous suspicion after which the neighbour becomes alert anyway.
+    pub const SUSPICION_LIMIT: f32 = 1.0;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum Level {
+        /// Idle: calm, doing his routine.
+        #[default]
+        Calm,
+        /// Hunt: saw something, looking for the player.
+        Suspicious,
+        /// Attack: chasing.
+        Alert,
+    }
+
+    #[derive(Debug, Clone, Copy, Default)]
+    pub struct Awareness {
+        pub level: Level,
+        pub timer: f32,
+    }
+
+    impl Awareness {
+        pub fn update(&mut self, dt: f32, visibility: f32) {
+            match self.level {
+                Level::Calm => {
+                    if visibility > ALERT_AT {
+                        self.level = Level::Alert;
+                    } else if visibility > 0.0 {
+                        self.level = Level::Suspicious;
+                    }
+                }
+                Level::Suspicious => {
+                    self.timer += dt;
+                    if visibility <= 0.0 {
+                        self.level = Level::Calm;
+                    } else if self.timer > SUSPICION_LIMIT || visibility > ALERT_AT {
+                        self.level = Level::Alert;
+                    }
+                }
+                Level::Alert => {
+                    if visibility <= 0.0 {
+                        self.level = Level::Calm;
+                    }
+                }
+            }
+            if self.level != Level::Suspicious {
+                self.timer = 0.0;
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        #[test]
+        fn levels() {
+            let mut a = Awareness::default();
+            a.update(0.1, 0.3);
+            assert_eq!(a.level, Level::Suspicious);
+            a.update(0.5, 0.3);
+            assert_eq!(a.level, Level::Suspicious);
+            a.update(0.6, 0.3);
+            assert_eq!(a.level, Level::Alert);
+            a.update(0.1, 0.0);
+            assert_eq!(a.level, Level::Calm);
+            a.update(0.1, 0.9);
+            assert_eq!(a.level, Level::Alert);
+        }
+    }
+}
