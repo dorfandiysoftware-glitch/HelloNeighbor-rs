@@ -1,7 +1,7 @@
 """IDAPython helper (IDA Pro 7.x-9.x with Hex-Rays): export the decompiled pseudocode of chosen functions
 to a text file so it can be read and described in words. Nothing is written to the repo: keep the output
 file local, it contains code of the game. Usage in IDA: File > Script file... and pick this file; it asks
-for a text file with one hex address per line (a constructor or any function).
+for a text file with one line per function: `start [end]` in hex (end is optional).
 
 For each address it dumps the function, the functions it calls directly (depth 1) and, if the function
 stores a vtable pointer into its object, the first VTABLE_SLOTS virtual functions of that vtable.
@@ -12,8 +12,28 @@ import idaapi, idc, idautils, ida_funcs, ida_hexrays, ida_kernwin, ida_bytes
 VTABLE_SLOTS = 12
 MAX_CALLEES = 12
 
-def pseudo(ea):
+def fix_function(ea, end=None):
+    """The statically loaded exe has many functions that IDA cut into 5-byte pieces (the decompiler then
+    prints only JUMPOUT). Delete whatever overlaps and re-create the function with the given end (from
+    .pdata) or with the end IDA derives from the control flow."""
     f = ida_funcs.get_func(ea)
+    if f and f.start_ea == ea and (end is None or f.end_ea == end) and (f.end_ea - f.start_ea) > 16:
+        return f
+    limit = end if end else ea + 0x10
+    cur = ea
+    while cur < limit:
+        g = ida_funcs.get_func(cur)
+        if g:
+            nxt = g.end_ea
+            ida_funcs.del_func(g.start_ea)
+            cur = max(nxt, cur + 1)
+        else:
+            cur += 1
+    ida_funcs.add_func(ea, end if end else idaapi.BADADDR)
+    return ida_funcs.get_func(ea)
+
+def pseudo(ea, end=None):
+    f = fix_function(ea, end)
     if not f:
         return "// no function at %x\n" % ea
     try:
@@ -40,16 +60,19 @@ def main():
     seen = set()
     with open(out_path, "w") as out:
         for line in open(path):
-            m = re.search(r"[0-9a-fA-F]{5,}", line)
-            if not m:
+            if not re.search(r"[0-9a-fA-F]{5,}", line):
                 continue
-            ea = int(m.group(0), 16)
+            nums = re.findall(r"[0-9a-fA-F]{5,}", line)
+            ea = int(nums[0], 16)
+            end = int(nums[1], 16) if len(nums) > 1 else None
+            if ea in seen:
+                continue
+            seen.add(ea)
+            out.write("//==== %x %s ====\n" % (ea, line.strip()))
+            out.write(pseudo(ea, end))
             f = ida_funcs.get_func(ea)
-            if not f or f.start_ea in seen:
+            if not f:
                 continue
-            seen.add(f.start_ea)
-            out.write("//==== %x ====\n" % f.start_ea)
-            out.write(pseudo(f.start_ea))
             callees = []
             for head in idautils.FuncItems(f.start_ea):
                 for ref in idautils.CodeRefsFrom(head, 0):
