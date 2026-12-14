@@ -183,6 +183,7 @@ pub struct Level {
     pub player_start: Option<Xf>,
     pub sosed: Option<Xf>,
     pub skipped_heavy: Vec<String>,
+    pub terrain: Result<crate::landscape::Terrain, String>,
 }
 
 pub fn load_level<R: std::io::Read + std::io::Seek>(pak: &mut crate::Pak<R>, map: &str, max_triangles: usize) -> Result<Level, String> {
@@ -213,6 +214,7 @@ pub fn load_level<R: std::io::Read + std::io::Seek>(pak: &mut crate::Pak<R>, map
     }
     Ok(Level {
         placed, meshes, skipped_heavy,
+        terrain: crate::landscape::build(&data, &pkg),
         player_start: actor_transforms(&data, &pkg, "PlayerStart").first().map(|x| x.1),
         sosed: actor_transforms(&data, &pkg, "BP_Sosed").first().map(|x| x.1),
     })

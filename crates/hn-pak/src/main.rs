@@ -319,6 +319,27 @@ fn main() {
             }
             for ((kind, path), n) in seen { println!("{kind}\t{path}\t{n}"); }
         }
+        ("pak-terrain", 3) => {
+            // pak-terrain <file.pak> <out.obj>: the landscape of the main level as an OBJ (m, Y mirrored) plus diagnostics.
+            let mut p = open(&a[1]);
+            let map = p.read("HelloNeighborReborn/Content/Maps/Gameplay.umap").unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            let pkg = hn_pak::uasset::Package::parse(&map).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            match hn_pak::landscape::build(&map, &pkg) {
+                Err(e) => { eprintln!("terrain: {e}"); std::process::exit(1) }
+                Ok(t) => {
+                    for n in &t.notes { println!("{n}"); }
+                    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+                    let mut obj = String::from("# terrain generated locally from the player's own game files\n");
+                    for v in &t.positions {
+                        for k in 0..3 { lo[k] = lo[k].min(v[k]); hi[k] = hi[k].max(v[k]); }
+                        obj += &format!("v {:.3} {:.3} {:.3}\n", v[0] * 0.01, -v[1] * 0.01, v[2] * 0.01);
+                    }
+                    for tri in t.indices.chunks(3) { obj += &format!("f {} {} {}\n", tri[0] + 1, tri[2] + 1, tri[1] + 1); }
+                    std::fs::write(&a[2], obj).unwrap_or_else(|e| { eprintln!("{}: {e}", a[2]); std::process::exit(1) });
+                    println!("vertices {} triangles {} bounds (cm) {:?} .. {:?}", t.positions.len(), t.indices.len() / 3, lo, hi);
+                }
+            }
+        }
         ("pak-bpcode", 2) => {
             // pak-bpcode <file.pak>: TSV of what every Blueprint class declares: asset, parent class,
             // kind (function / variable / component / graph), name, type. Behaviour lives in the parent

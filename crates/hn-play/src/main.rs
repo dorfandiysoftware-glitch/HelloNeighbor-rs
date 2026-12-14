@@ -146,6 +146,25 @@ fn setup(mut commands: Commands, game: Res<Game>, mut meshes: ResMut<Assets<Mesh
         ));
     }
 
+    // Terrain (heightmap of the landscape); colour is a placeholder, layers/weights are not read yet.
+    match &game.level.terrain {
+        Ok(t) => {
+            for n in &t.notes { println!("terrain: {n}"); }
+            let pos: Vec<[f32; 3]> = t.positions.iter().map(|p| b(*p)).collect();
+            // keep triangles facing up in Bevy space (Y up)
+            let mut idx = t.indices.clone();
+            let up: f32 = idx.chunks(3).take(2000).map(|c| { let (a, bb, cc) = (Vec3::from(pos[c[0] as usize]), Vec3::from(pos[c[1] as usize]), Vec3::from(pos[c[2] as usize])); (bb - a).cross(cc - a).y.signum() }).sum();
+            if up < 0.0 { for c in idx.chunks_mut(3) { c.swap(1, 2); } }
+            let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, t.uvs.clone());
+            mesh.insert_indices(Indices::U32(idx));
+            mesh.compute_smooth_normals();
+            commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(materials.add(StandardMaterial { base_color: Color::srgb(0.32, 0.45, 0.22), perceptual_roughness: 1.0, double_sided: true, cull_mode: None, ..default() }))));
+        }
+        Err(e) => println!("terrain: not loaded ({e})"),
+    }
+
     // Lights. Bulb positions are real (from the map); brightness and the sun are guesses for now.
     for (_, p) in bulbs {
         let q = b(p);

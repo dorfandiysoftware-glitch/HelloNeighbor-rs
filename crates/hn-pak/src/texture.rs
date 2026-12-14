@@ -92,11 +92,20 @@ pub fn parse(file: &[u8], pkg: &Package, export: usize) -> Result<Texture, Strin
     let (mw, mh) = (rd(d, p + 20)?, rd(d, p + 24)?);
     if flags != 1 { return Err(format!("mip 0 bulk flags {flags} unsupported (pixels not at end of file)")) }
     if mw != w || mh != h || count != size || off < 0 { return Err("mip 0 record does not match texture size".into()) }
-    let start = pkg.exports[export].serial_offset as usize + pkg.exports[export].serial_size as usize + off as usize;
+    // Payload-at-end offsets count from the end of the last export (identical to this export's own end in
+    // single-export packages, which is where this was verified).
+    let exports_end = pkg.exports.iter().map(|e| (e.serial_offset + e.serial_size) as usize).max().unwrap_or(0);
+    let start = exports_end + off as usize;
     let px = file.get(start..start + size as usize).ok_or("pixel data outside file")?;
     let rgba = match fmt.as_str() {
         "PF_DXT1" => decode_dxt(px, w as usize, h as usize, false)?,
         "PF_DXT5" => decode_dxt(px, w as usize, h as usize, true)?,
+        "PF_B8G8R8A8" => {
+            if px.len() < w as usize * h as usize * 4 { return Err("pixel data too short".into()) }
+            let mut o = px[..w as usize * h as usize * 4].to_vec();
+            for c in o.chunks_exact_mut(4) { c.swap(0, 2); }
+            o
+        }
         other => return Err(format!("pixel format {other} unsupported")),
     };
     Ok(Texture { width: w as u32, height: h as u32, format: fmt, rgba })
