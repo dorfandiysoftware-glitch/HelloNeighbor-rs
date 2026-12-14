@@ -29,15 +29,29 @@ def fix_function(ea, end=None):
             cur = max(nxt, cur + 1)
         else:
             cur += 1
+    if end:
+        # forget the wrong code/data split, re-disassemble the whole range, then make one function
+        ida_bytes.del_items(ea, ida_bytes.DELIT_SIMPLE, end - ea)
+        cur = ea
+        while cur < end:
+            n = idc.create_insn(cur)
+            cur += n if n else 1
     ida_funcs.add_func(ea, end if end else idaapi.BADADDR)
-    return ida_funcs.get_func(ea)
+    f2 = ida_funcs.get_func(ea)
+    if f2:
+        ida_funcs.reanalyze_function(f2)
+        try:
+            ida_hexrays.mark_cfunc_dirty(f2.start_ea)
+        except Exception:
+            pass
+    return f2
 
 def pseudo(ea, end=None):
     f = fix_function(ea, end)
     if not f:
         return "// no function at %x\n" % ea
     try:
-        return str(ida_hexrays.decompile(f.start_ea)) + "\n"
+        return str(ida_hexrays.decompile(f.start_ea, flags=ida_hexrays.DECOMP_NO_CACHE)) + "\n"
     except Exception as e:
         return "// decompile failed at %x: %s\n" % (f.start_ea, e)
 
