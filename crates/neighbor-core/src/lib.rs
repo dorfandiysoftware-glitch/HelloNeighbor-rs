@@ -144,13 +144,14 @@ pub struct Neighbor {
     pub state: State,
     pub at: usize,
     pub tune: Tuning,
+    pub awareness: awareness::Awareness,
     rng: u64,
 }
 
 impl Neighbor {
     pub fn new(graph: &Graph, seed: u64) -> Option<Neighbor> {
         let at = graph.points.iter().position(|p| p.kind == PointType::Start).or(if graph.points.is_empty() { None } else { Some(0) })?;
-        Some(Neighbor { pos: graph.points[at].pos, facing: [1.0, 0.0, 0.0], state: State::Idle { left: 1.0 }, at, tune: Tuning::default(), rng: seed | 1 })
+        Some(Neighbor { pos: graph.points[at].pos, facing: [1.0, 0.0, 0.0], state: State::Idle { left: 1.0 }, at, tune: Tuning::default(), awareness: awareness::Awareness::default(), rng: seed | 1 })
     }
 
     fn rand(&mut self) -> u64 {
@@ -161,13 +162,18 @@ impl Neighbor {
         self.rng
     }
 
-    fn sees(&self, s: &Senses) -> bool {
+    /// 0 = not seen, up to 1 = clearly seen. The curve (closer = clearer, 0.5..1 inside the cone) is my
+    /// approximation; the original's exact formula is not read yet.
+    fn visibility(&self, s: &Senses) -> f32 {
         let d = dist(self.pos, s.player);
         if !s.player_visible || d > self.tune.sight_range || d < 1e-3 {
-            return false;
+            return 0.0;
         }
         let to = [(s.player[0] - self.pos[0]) / d, (s.player[1] - self.pos[1]) / d, (s.player[2] - self.pos[2]) / d];
-        to[0] * self.facing[0] + to[1] * self.facing[1] + to[2] * self.facing[2] >= self.tune.sight_cos
+        if to[0] * self.facing[0] + to[1] * self.facing[1] + to[2] * self.facing[2] < self.tune.sight_cos {
+            return 0.0;
+        }
+        1.0 - 0.5 * d / self.tune.sight_range
     }
 
     /// Moves toward `target` by at most `step`; returns true when it arrived.
@@ -202,10 +208,22 @@ impl Neighbor {
     }
 
     pub fn step(&mut self, dt: f32, graph: &Graph, senses: &Senses) {
-        let sees = self.sees(senses);
-        // Seeing the player always wins over everything else.
-        if sees {
-            self.state = State::Chase { lost_for: 0.0 };
+        let vis = self.visibility(senses);
+        self.awareness.update(dt, vis);
+        let sees = vis > 0.0;
+        use awareness::Level;
+        // Alert (Attack) always wins; Suspicious (Hunt) goes to where the player was seen.
+        if self.awareness.level == Level::Alert {
+            if !matches!(self.state, State::Chase { .. }) {
+                self.state = State::Chase { lost_for: 0.0 };
+            }
+        } else if self.awareness.level == Level::Suspicious {
+            if !matches!(self.state, State::Chase { .. } | State::Investigate { .. }) {
+                if let (Some(from), Some(to)) = (graph.nearest(self.pos), graph.nearest(senses.player)) {
+                    let route = graph.path(from, to).unwrap_or_default();
+                    self.state = State::Investigate { target: senses.player, route, next: 0, looking: 2.0 };
+                }
+            }
         } else if let Some((at, loud)) = senses.noise {
             let heard = dist(self.pos, at) <= self.tune.hearing_range * loud.max(0.0);
             let busy_chasing = matches!(self.state, State::Chase { .. });
@@ -355,6 +373,20 @@ mod tests {
         let s = Senses { player: [100.0, 0.0, 0.0], player_visible: false, noise: Some(([90.0, 0.0, 0.0], 1.0)) };
         n.step(0.05, &g, &s);
         assert!(!matches!(n.state, State::Investigate { .. }));
+    }
+
+    #[test]
+    fn far_sighting_is_hunt_first_then_attack() {
+        let g = house();
+        let mut n = Neighbor::new(&g, 5).unwrap();
+        n.facing = [1.0, 0.0, 0.0];
+        let far = Senses { player: [11.0, 0.0, 0.0], player_visible: true, noise: None };
+        n.step(0.05, &g, &far);
+        assert!(matches!(n.state, State::Investigate { .. }));
+        for _ in 0..30 {
+            n.step(0.05, &g, &far);
+        }
+        assert!(matches!(n.state, State::Chase { .. }));
     }
 
     #[test]
