@@ -229,6 +229,25 @@ fn main() {
             }
             eprintln!("blueprints read: {ok}, failed: {skipped}");
         }
+        ("pak-dump", 4) => {
+            // pak-dump <pak> <entry suffix, e.g. /Maps/Main.umap> <class,class,...>: nested property dump of matching exports
+            let mut p = open(&a[1]);
+            let want = a[2].to_lowercase();
+            let name = p.entries.iter().find(|e| e.name.to_lowercase().ends_with(&want)).map(|e| e.name.clone()).unwrap_or_else(|| { eprintln!("entry not found"); std::process::exit(1) });
+            let d = p.read(&name).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            let pkg = hn_pak::uasset::Package::parse(&d).unwrap_or_else(|e| { eprintln!("{e:?}"); std::process::exit(1) });
+            let classes: Vec<&str> = a[3].split(',').collect();
+            for i in 0..pkg.exports.len() {
+                let cls = pkg.object(pkg.exports[i].class_index);
+                if !classes.iter().any(|c| cls.ends_with(c)) { continue }
+                println!("=== export {} {} {} (outer {})", i + 1, cls, pkg.name(pkg.exports[i].object_name), pkg.object(pkg.exports[i].outer_index));
+                if let Some(ed) = pkg.export_data(&d, i) {
+                    let mut s = String::new();
+                    hn_pak::dump::dump(ed, &pkg, 1, &mut s);
+                    print!("{s}");
+                }
+            }
+        }
         ("pak-materials", 2) => {
             // pak-materials <pak>: TSV, one line per material or static mesh package.
             // Material / MaterialInstance*: kind, package, parent (if any), textures it imports, other material imports.

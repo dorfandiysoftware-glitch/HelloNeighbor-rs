@@ -12,6 +12,7 @@
 
 pub mod anim;
 pub mod blueprint;
+pub mod dump;
 pub mod landscape;
 pub mod material;
 pub mod scene;

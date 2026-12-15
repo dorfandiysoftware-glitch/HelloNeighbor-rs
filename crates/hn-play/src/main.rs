@@ -167,7 +167,7 @@ fn setup(mut commands: Commands, game: Res<Game>, mut meshes: ResMut<Assets<Mesh
         if cat == "cutscene" {
             let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
             for p in &pos { for k in 0..3 { lo[k] = lo[k].min(p[k]); hi[k] = hi[k].max(p[k]); } }
-            println!("cutscene group (hidden, key 5): {} vertices, x {:.0}..{:.0} y {:.0}..{:.0} z {:.0}..{:.0} (metres, Bevy axes)", pos.len(), lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
+            println!("cutscene group (always shown, key 5 hides it): {} vertices, x {:.0}..{:.0} y {:.0}..{:.0} z {:.0}..{:.0} (metres, Bevy axes)", pos.len(), lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
         }
         let color = colors.iter().find(|c| c.0 == cat).map(|c| c.1).unwrap_or(Color::WHITE);
         let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
@@ -194,7 +194,7 @@ fn setup(mut commands: Commands, game: Res<Game>, mut meshes: ResMut<Assets<Mesh
         commands.spawn((
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(materials.add(mat)),
-            if cat == "cutscene" { Visibility::Hidden } else { Visibility::Inherited },
+            Visibility::Inherited,
             Cat(CATEGORIES.iter().find(|c| **c == cat).unwrap()),
         ));
     }
