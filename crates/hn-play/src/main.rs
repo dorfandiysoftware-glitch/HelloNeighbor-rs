@@ -67,7 +67,9 @@ fn load() -> Result<Game, String> {
     let f = File::open(&path).map_err(|e| format!("{path}: {e}"))?;
     let mut pak = Pak::open(BufReader::new(f)).map_err(|e| e.to_string())?;
     println!("reading level (blueprints, meshes), this takes a while ...");
-    let level = hn_pak::scene::load_level(&mut pak, MAP, 40_000)?;
+    let level = hn_pak::scene::load_level(&mut pak, MAP, 300_000)?;
+    for n in &level.failed_meshes { println!("mesh not loaded: {n}"); }
+    for n in &level.skipped_heavy { println!("mesh skipped (too heavy): {n}"); }
     for n in level.material_notes.iter().take(40) { println!("material: {n}"); }
     println!("materials with texture: {} of {} ({} decoded textures)", level.material_textures.values().filter(|t| t.is_some()).count(), level.material_textures.len(), level.textures.len());
     println!("placed components: {}, meshes: {}, skipped heavy: {}", level.placed.len(), level.meshes.len(), level.skipped_heavy.len());
@@ -120,7 +122,7 @@ fn main() {
 fn setup(mut commands: Commands, game: Res<Game>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>, mut look: ResMut<Look>) {
     // One merged mesh per group: positions are baked into world space.
     type Group = (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>);
-    let mut data: HashMap<(&'static str, Option<String>), Group> = HashMap::new();
+    let mut data: HashMap<(&'static str, Option<String>, Option<String>), Group> = HashMap::new();
     let mut bulbs: HashMap<String, [f32; 3]> = HashMap::new();
     for pl in &game.level.placed {
         if pl.class.starts_with("BP_Bulb_") && !pl.class.starts_with("BP_BulbHolder") { bulbs.entry(pl.actor.clone()).or_insert_with(|| pl.location()); }
@@ -138,8 +140,12 @@ fn setup(mut commands: Commands, game: Res<Game>, mut meshes: ResMut<Assets<Mesh
         }
         for sec in &m.sections {
             // texture of this material slot (None -> flat colour of the group)
-            let tex = m.materials.get(sec.material.max(0) as usize).and_then(|mp| game.level.material_textures.get(mp)).cloned().flatten();
-            let e = data.entry((pl.category(), tex)).or_default();
+            let mp = m.materials.get(sec.material.max(0) as usize).cloned();
+            let tex = mp.as_ref().and_then(|mp| game.level.material_textures.get(mp)).cloned().flatten();
+            // glass keeps its own group even when textured so it can be drawn translucent
+            let glass = mp.as_ref().map_or(false, |x| { let l = x.to_lowercase(); l.contains("glass") });
+            let mat_key = if tex.is_none() || glass { mp.clone() } else { None };
+            let e = data.entry((pl.category(), tex, mat_key)).or_default();
             let mut remap: HashMap<u32, u32> = HashMap::new();
             for t in m.indices[sec.first_index as usize..(sec.first_index + sec.num_triangles * 3) as usize].chunks(3) {
                 let ids: Vec<u32> = t.iter().map(|&vi| *remap.entry(vi).or_insert_with(|| {
@@ -152,12 +158,17 @@ fn setup(mut commands: Commands, game: Res<Game>, mut meshes: ResMut<Assets<Mesh
     }
     let colors = [("static", Color::srgb(0.78, 0.78, 0.74)), ("interactive", Color::srgb(0.45, 0.62, 0.9)), ("parts", Color::srgb(0.95, 0.8, 0.3)), ("items", Color::srgb(0.95, 0.5, 0.2)), ("cutscene", Color::srgb(0.7, 0.4, 0.85))];
     let mut handles: HashMap<String, Handle<Image>> = HashMap::new();
-    let mut keys: Vec<(&'static str, Option<String>)> = data.keys().cloned().collect();
+    let mut keys: Vec<(&'static str, Option<String>, Option<String>)> = data.keys().cloned().collect();
     keys.sort();
     println!("material groups: {}", keys.len());
     for key in keys {
-        let (cat, tex) = key.clone();
+        let (cat, tex, mat_name) = key.clone();
         let Some((pos, nor, uv, idx)) = data.remove(&key) else { continue };
+        if cat == "cutscene" {
+            let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for p in &pos { for k in 0..3 { lo[k] = lo[k].min(p[k]); hi[k] = hi[k].max(p[k]); } }
+            println!("cutscene group (hidden, key 5): {} vertices, x {:.0}..{:.0} y {:.0}..{:.0} z {:.0}..{:.0} (metres, Bevy axes)", pos.len(), lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
+        }
         let color = colors.iter().find(|c| c.0 == cat).map(|c| c.1).unwrap_or(Color::WHITE);
         let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
@@ -165,6 +176,12 @@ fn setup(mut commands: Commands, game: Res<Game>, mut meshes: ResMut<Assets<Mesh
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
         mesh.insert_indices(Indices::U32(idx));
         let mut mat = StandardMaterial { base_color: color, perceptual_roughness: 0.9, double_sided: true, cull_mode: None, ..default() };
+        if let Some(mp) = &mat_name {
+            // no texture: use the material's own colour, or a neutral grey; glass is see-through
+            let lower = mp.to_lowercase();
+            if let Some(c) = game.level.material_colors.get(mp) { mat.base_color = Color::linear_rgb(c[0], c[1], c[2]); } else { mat.base_color = Color::srgb(0.6, 0.6, 0.6); }
+            if lower.contains("glass") || lower.contains("window") { mat.base_color = Color::srgba(0.75, 0.88, 1.0, 0.25); mat.alpha_mode = AlphaMode::Blend; mat.perceptual_roughness = 0.1; }
+        }
         if let Some(tp) = &tex {
             if let Some(t) = game.level.textures.get(tp) {
                 let h = handles.entry(tp.clone()).or_insert_with(|| images.add(make_image(t))).clone();

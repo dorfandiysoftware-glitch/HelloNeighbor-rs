@@ -190,6 +190,10 @@ pub struct Level {
     pub textures: HashMap<String, crate::texture::Texture>,
     /// Human readable problems met while resolving materials (for the console).
     pub material_notes: Vec<String>,
+    /// Flat colours (linear RGB) of materials that have no diffuse texture but store a colour.
+    pub material_colors: HashMap<String, [f32; 3]>,
+    /// Placed meshes that could not be read (path and reason).
+    pub failed_meshes: Vec<String>,
     /// Diffuse texture of the terrain material candidates: (texture path, texture).
     pub ground_textures: Vec<(String, crate::texture::Texture)>,
 }
@@ -216,28 +220,38 @@ pub fn load_level<R: std::io::Read + std::io::Seek>(pak: &mut crate::Pak<R>, map
     let placed = place(&data, &pkg, &bps);
     let mut meshes = HashMap::new();
     let mut skipped_heavy = Vec::new();
+    let mut failed_meshes: Vec<String> = Vec::new();
     for pl in &placed {
         if meshes.contains_key(&pl.mesh) { continue }
-        let stem = pl.mesh.split('.').next().unwrap_or("").trim_start_matches("/Game/");
+        let stem = pl.mesh.split('.').next().unwrap_or("");
+        let stem = stem.strip_prefix("/Game/").or_else(|| stem.strip_prefix("/game/")).unwrap_or(stem);
         let key = format!("helloneighborreborn/content/{stem}.uasset").to_lowercase();
-        let m = index.get(&key).and_then(|n| pak.read(n).ok()).and_then(|d| {
-            let pk = Package::parse(&d).ok()?;
-            let i = pk.exports.iter().position(|e| pk.object(e.class_index).ends_with("StaticMesh"))?;
-            crate::stmesh::parse(&d, &pk, i).ok()
-        });
+        let loaded: Result<crate::stmesh::StaticMesh, String> = (|| {
+            if pl.mesh.starts_with("/Engine/") { return Err("engine asset (not in this pak)".to_string()) }
+            let n = index.get(&key).ok_or_else(|| "not found in pak".to_string())?;
+            let d = pak.read(n).map_err(|e| e.to_string())?;
+            let pk = Package::parse(&d).map_err(|e| e.to_string())?;
+            let i = pk.exports.iter().position(|e| pk.object(e.class_index).ends_with("StaticMesh")).ok_or("no StaticMesh export")?;
+            crate::stmesh::parse(&d, &pk, i)
+        })();
+        let m = match loaded { Ok(m) => Some(m), Err(e) => { failed_meshes.push(format!("{}: {e}", pl.mesh)); None } };
         let m = match m { Some(m) if m.indices.len() / 3 > max_triangles => { skipped_heavy.push(pl.mesh.clone()); None } other => other };
         meshes.insert(pl.mesh.clone(), m);
     }
     // Materials used by the placed meshes -> diffuse textures.
     let mut material_textures = HashMap::new();
     let mut material_notes = Vec::new();
+    let mut material_colors: HashMap<String, [f32; 3]> = HashMap::new();
     let mut textures: HashMap<String, crate::texture::Texture> = HashMap::new();
     let mut failed: std::collections::HashSet<String> = Default::default();
     let used: std::collections::BTreeSet<String> = meshes.values().flatten().flat_map(|m| m.materials.iter().cloned()).collect();
     for mat in used {
         if mat == "None" || mat.starts_with("/Engine/") { material_textures.insert(mat, None); continue }
         let Some(tp) = crate::material::diffuse_texture(pak, &index, &mat) else {
-            material_notes.push(format!("{mat}: no diffuse texture found"));
+            match crate::material::base_color(pak, &index, &mat) {
+                Some(c) => { material_colors.insert(mat.clone(), c); }
+                None => material_notes.push(format!("{mat}: no texture and no colour found")),
+            }
             material_textures.insert(mat, None);
             continue;
         };
@@ -259,7 +273,7 @@ pub fn load_level<R: std::io::Read + std::io::Seek>(pak: &mut crate::Pak<R>, map
         }
     }
     Ok(Level {
-        material_textures, textures, material_notes, ground_textures,
+        material_textures, textures, material_notes, material_colors, failed_meshes, ground_textures,
         placed, meshes, skipped_heavy,
         terrain: crate::landscape::build(&data, &pkg),
         player_start: actor_transforms(&data, &pkg, "PlayerStart").first().map(|x| x.1),

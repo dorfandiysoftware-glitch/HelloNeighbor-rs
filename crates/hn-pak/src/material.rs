@@ -104,6 +104,71 @@ fn diffuse_inner<R: Read + Seek>(pak: &mut Pak<R>, index: &HashMap<String, Strin
     imports.into_iter().find(|t| { let l = leaf(t).to_lowercase(); !["norm", "rough", "met", "mask", "spec", "emis"].iter().any(|b| l.contains(b)) })
 }
 
+fn linear(b: &[u8]) -> Option<[f32; 3]> {
+    if b.len() < 12 { return None }
+    let f = |i: usize| f32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+    Some([f(0), f(4), f(8)])
+}
+
+/// `(parameter name, colour)` pairs of a material instance (`VectorParameterValues`).
+pub fn vector_params(file: &[u8], pkg: &Package) -> Vec<(String, [f32; 3])> {
+    let mut out = Vec::new();
+    for i in 0..pkg.exports.len() {
+        if !pkg.object(pkg.exports[i].class_index).ends_with("MaterialInstanceConstant") { continue }
+        let Some(ed) = pkg.export_data(file, i) else { continue };
+        let (tags, _) = read_tags(ed, pkg);
+        for t in tags.iter().filter(|t| t.name == "VectorParameterValues") {
+            let v = &ed[t.start..t.end];
+            if v.len() < 4 { continue }
+            let count = i32::from_le_bytes(v[0..4].try_into().unwrap()).clamp(0, 64);
+            let mut p = 4usize;
+            for _ in 0..count {
+                let (etags, _) = read_tags(&v[p..], pkg);
+                let Some(last) = etags.last() else { break };
+                let mut name = String::new();
+                let mut col = None;
+                for et in &etags {
+                    if et.name == "ParameterName" { name = crate::props::describe(et, &v[p..], pkg); }
+                    if et.name == "ParameterValue" { col = linear(&v[p + et.start..p + et.end]); }
+                }
+                if let Some(c) = col { out.push((name, c)); }
+                p += last.end + 8;
+            }
+        }
+    }
+    out
+}
+
+/// First constant colour expression of a plain material.
+fn constant_color(file: &[u8], pkg: &Package) -> Option<[f32; 3]> {
+    for i in 0..pkg.exports.len() {
+        let cls = pkg.object(pkg.exports[i].class_index);
+        if !(cls.ends_with("MaterialExpressionConstant3Vector") || cls.ends_with("MaterialExpressionConstant4Vector")) { continue }
+        let ed = pkg.export_data(file, i)?;
+        let (tags, _) = read_tags(ed, pkg);
+        if let Some(t) = tags.iter().find(|t| t.name == "Constant") { if let Some(c) = linear(&ed[t.start..t.end]) { return Some(c) } }
+    }
+    None
+}
+
+/// Flat colour (linear RGB) of a material without a usable diffuse texture, if the material stores one.
+pub fn base_color<R: Read + Seek>(pak: &mut Pak<R>, index: &HashMap<String, String>, material: &str) -> Option<[f32; 3]> {
+    color_inner(pak, index, material, 0)
+}
+
+fn color_inner<R: Read + Seek>(pak: &mut Pak<R>, index: &HashMap<String, String>, material: &str, depth: u32) -> Option<[f32; 3]> {
+    if depth > 3 { return None }
+    let name = asset_file(index, material)?.clone();
+    let d = pak.read(&name).ok()?;
+    let pkg = Package::parse(&d).ok()?;
+    let v = vector_params(&d, &pkg);
+    let pick = v.iter().find(|(n, _)| { let n = n.to_lowercase(); ["color", "colour", "diff", "base", "tint"].iter().any(|g| n.contains(g)) }).or(v.first());
+    if let Some((_, c)) = pick { return Some(*c) }
+    if let Some(c) = constant_color(&d, &pkg) { return Some(c) }
+    let parent = parent_path(&d, &pkg)?;
+    color_inner(pak, index, &parent, depth + 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

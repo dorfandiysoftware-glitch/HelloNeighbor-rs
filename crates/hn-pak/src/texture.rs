@@ -130,14 +130,24 @@ pub fn parse(file: &[u8], pkg: &Package, export: usize) -> Result<Texture, Strin
     p += 8 + 4; // + extra i32
     let flags = rd(d, p)?; let count = rd(d, p + 4)?; let size = rd(d, p + 8)?;
     let off = rd(d, p + 12)?;
-    let (mw, mh) = (rd(d, p + 20)?, rd(d, p + 24)?);
-    if flags != 1 { return Err(format!("mip 0 bulk flags {flags} unsupported (pixels not at end of file)")) }
-    if mw != w || mh != h || count != size || off < 0 { return Err("mip 0 record does not match texture size".into()) }
-    // Payload-at-end offsets count from the end of the last export (identical to this export's own end in
-    // single-export packages, which is where this was verified).
-    let exports_end = pkg.exports.iter().map(|e| (e.serial_offset + e.serial_size) as usize).max().unwrap_or(0);
-    let start = exports_end + off as usize;
-    let px = file.get(start..start + size as usize).ok_or("pixel data outside file")?;
+    if count != size || size < 0 { return Err("mip 0 record: size mismatch".into()) }
+    let px: &[u8] = if flags & 1 != 0 {
+        // payload at the end of the file; offsets count from the end of the last export (identical to this
+        // export's own end in single-export packages, which is where this was verified)
+        let (mw, mh) = (rd(d, p + 20)?, rd(d, p + 24)?);
+        if mw != w || mh != h || off < 0 { return Err("mip 0 record does not match texture size".into()) }
+        let exports_end = pkg.exports.iter().map(|e| (e.serial_offset + e.serial_size) as usize).max().unwrap_or(0);
+        let start = exports_end + off as usize;
+        file.get(start..start + size as usize).ok_or("pixel data outside file")?
+    } else if flags & 0x40 != 0 && flags & 2 == 0 {
+        // inline payload: the pixels follow the 20-byte bulk header, then the mip's width and height
+        let at = p + 20;
+        let (mw, mh) = (rd(d, at + size as usize)?, rd(d, at + size as usize + 4)?);
+        if mw != w || mh != h { return Err("inline mip 0 does not match texture size".into()) }
+        d.get(at..at + size as usize).ok_or("inline pixel data outside export")?
+    } else {
+        return Err(format!("mip 0 bulk flags {flags} unsupported"));
+    };
     let rgba = match fmt.as_str() {
         "PF_DXT1" => decode_dxt(px, w as usize, h as usize, false)?,
         "PF_DXT5" => decode_dxt(px, w as usize, h as usize, true)?,
