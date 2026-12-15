@@ -96,6 +96,9 @@ pub enum Activity {
     Training,
 }
 
+/// Distance (m) within which a hunting neighbour checks the player's hiding place.
+pub const HIDING_CHECK_DIST: f32 = 2.0;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum State {
     /// Standing at a point, thinking about where to go next.
@@ -108,6 +111,17 @@ pub enum State {
     Investigate { target: V3, route: Vec<usize>, next: usize, looking: f32 },
     /// Running after the player.
     Chase { lost_for: f32 },
+    /// Looking into the place the player hides in (cupboard / under the bed).
+    CheckHiding { spot: Hiding, left: f32 },
+}
+
+/// Where the player is hiding right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Hiding {
+    #[default]
+    None,
+    Cupboard,
+    UnderBed,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -135,6 +149,9 @@ pub struct Senses {
     pub player_visible: bool,
     /// A noise made this tick: position and loudness (hearing range multiplier).
     pub noise: Option<(V3, f32)>,
+    /// The player's hiding place type and how far (m) the neighbour is from it.
+    pub hiding: Hiding,
+    pub hiding_dist: f32,
 }
 
 #[derive(Debug)]
@@ -235,6 +252,15 @@ impl Neighbor {
             }
         }
 
+        // Hunting and standing close to the place the player hides in: he looks inside it (original: the
+        // Hunt behaviour switches to InsideCupboard / UnderBed when the spot is within ~2 m).
+        if senses.hiding != Hiding::None
+            && senses.hiding_dist < HIDING_CHECK_DIST
+            && matches!(self.state, State::Investigate { .. } | State::Chase { .. })
+        {
+            self.state = State::CheckHiding { spot: senses.hiding, left: 2.5 };
+        }
+
         let state = std::mem::replace(&mut self.state, State::Idle { left: 0.0 });
         self.state = match state {
             State::Idle { left } => {
@@ -282,6 +308,18 @@ impl Neighbor {
                     State::Investigate { target, route, next, looking: looking - dt }
                 } else {
                     State::Idle { left: 0.5 }
+                }
+            }
+            State::CheckHiding { spot, left } => {
+                let left = left - dt;
+                if senses.hiding != spot {
+                    // he lost the spot or the player moved: back to the hunt
+                    State::Investigate { target: senses.player, route: Vec::new(), next: 0, looking: 2.0 }
+                } else if left > 0.0 {
+                    State::CheckHiding { spot, left }
+                } else {
+                    // opens it and finds the player
+                    State::Chase { lost_for: 0.0 }
                 }
             }
             State::Chase { lost_for } => {
@@ -339,7 +377,7 @@ mod tests {
     fn walks_to_important_point_and_does_an_activity() {
         let g = house();
         let mut n = Neighbor::new(&g, 7).unwrap();
-        let far = Senses { player: [100.0, 0.0, 0.0], player_visible: false, noise: None };
+        let far = Senses { player: [100.0, 0.0, 0.0], player_visible: false, noise: None, ..Default::default() };
         let mut did = false;
         for _ in 0..4000 {
             n.step(0.05, &g, &far);
@@ -356,7 +394,7 @@ mod tests {
     fn noise_makes_him_investigate_and_then_he_goes_back_to_routine() {
         let g = house();
         let mut n = Neighbor::new(&g, 3).unwrap();
-        let quiet = Senses { player: [100.0, 0.0, 0.0], player_visible: false, noise: None };
+        let quiet = Senses { player: [100.0, 0.0, 0.0], player_visible: false, noise: None, ..Default::default() };
         let bang = Senses { noise: Some(([6.0, 0.0, 0.0], 1.0)), ..quiet };
         n.step(0.05, &g, &bang);
         assert!(matches!(n.state, State::Investigate { .. }));
@@ -370,9 +408,21 @@ mod tests {
     fn far_noise_is_ignored() {
         let g = house();
         let mut n = Neighbor::new(&g, 3).unwrap();
-        let s = Senses { player: [100.0, 0.0, 0.0], player_visible: false, noise: Some(([90.0, 0.0, 0.0], 1.0)) };
+        let s = Senses { player: [100.0, 0.0, 0.0], player_visible: false, noise: Some(([90.0, 0.0, 0.0], 1.0)), ..Default::default() };
         n.step(0.05, &g, &s);
         assert!(!matches!(n.state, State::Investigate { .. }));
+    }
+
+    #[test]
+    fn hunting_neighbor_checks_cupboard_when_close() {
+        let g = house();
+        let mut n = Neighbor::new(&g, 5).unwrap();
+        n.facing = [1.0, 0.0, 0.0];
+        let far = Senses { player: [11.0, 0.0, 0.0], player_visible: true, ..Default::default() };
+        n.step(0.05, &g, &far);
+        let hide = Senses { player: [3.0, 0.0, 0.0], player_visible: false, hiding: Hiding::Cupboard, hiding_dist: 1.5, ..Default::default() };
+        n.step(0.05, &g, &hide);
+        assert!(matches!(n.state, State::CheckHiding { .. }));
     }
 
     #[test]
@@ -380,7 +430,7 @@ mod tests {
         let g = house();
         let mut n = Neighbor::new(&g, 5).unwrap();
         n.facing = [1.0, 0.0, 0.0];
-        let far = Senses { player: [11.0, 0.0, 0.0], player_visible: true, noise: None };
+        let far = Senses { player: [11.0, 0.0, 0.0], player_visible: true, noise: None, ..Default::default() };
         n.step(0.05, &g, &far);
         assert!(matches!(n.state, State::Investigate { .. }));
         for _ in 0..30 {
@@ -394,11 +444,11 @@ mod tests {
         let g = house();
         let mut n = Neighbor::new(&g, 5).unwrap();
         n.facing = [1.0, 0.0, 0.0];
-        let seen = Senses { player: [6.0, 0.0, 0.0], player_visible: true, noise: None };
+        let seen = Senses { player: [6.0, 0.0, 0.0], player_visible: true, noise: None, ..Default::default() };
         n.step(0.05, &g, &seen);
         assert!(matches!(n.state, State::Chase { .. }));
         // behind a wall, far away: after the timeout he returns to routine
-        let hidden = Senses { player: [60.0, 0.0, 0.0], player_visible: false, noise: None };
+        let hidden = Senses { player: [60.0, 0.0, 0.0], player_visible: false, noise: None, ..Default::default() };
         for _ in 0..400 {
             n.step(0.05, &g, &hidden);
         }
@@ -410,7 +460,7 @@ mod tests {
         let g = house();
         let mut n = Neighbor::new(&g, 5).unwrap();
         n.facing = [-1.0, 0.0, 0.0];
-        let s = Senses { player: [6.0, 0.0, 0.0], player_visible: true, noise: None };
+        let s = Senses { player: [6.0, 0.0, 0.0], player_visible: true, noise: None, ..Default::default() };
         n.step(0.05, &g, &s);
         assert!(!matches!(n.state, State::Chase { .. }));
     }
@@ -420,7 +470,7 @@ mod tests {
         let g = house();
         let run = |seed| {
             let mut n = Neighbor::new(&g, seed).unwrap();
-            let far = Senses { player: [100.0, 0.0, 0.0], player_visible: false, noise: None };
+            let far = Senses { player: [100.0, 0.0, 0.0], player_visible: false, noise: None, ..Default::default() };
             for _ in 0..1500 {
                 n.step(0.05, &g, &far);
             }
