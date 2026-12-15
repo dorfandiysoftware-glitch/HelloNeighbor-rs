@@ -134,7 +134,7 @@ pub fn parse(file: &[u8], pkg: &Package, export: usize) -> Result<StaticMesh, St
     for s in &sections {
         if (s.first_index + s.num_triangles * 3) as usize > indices.len() { return Err("section outside index buffer".into()) }
     }
-    Ok(StaticMesh { sections, positions, normals, uvs, indices, materials: Vec::new() })
+    Ok(StaticMesh { sections, positions, normals, uvs, indices, materials: material_slots(d, &tags, pkg) })
 }
 
 impl StaticMesh {
@@ -161,4 +161,18 @@ impl StaticMesh {
         for p in &self.positions { for i in 0..3 { lo[i] = lo[i].min(p[i]); hi[i] = hi[i].max(p[i]); } }
         (lo, hi)
     }
+}
+
+/// Material object paths in slot order (the `Materials` array property of the mesh).
+fn material_slots(d: &[u8], tags: &[crate::props::Tag], pkg: &Package) -> Vec<String> {
+    let mut out = Vec::new();
+    for t in tags.iter().filter(|t| t.name == "Materials" || t.name == "StaticMaterials") {
+        let v = &d[t.start..t.end];
+        if v.len() < 4 { continue }
+        let c = i32::from_le_bytes(v[0..4].try_into().unwrap()).clamp(0, 64) as usize;
+        if v.len() == 4 + 4 * c {
+            for k in 0..c { out.push(pkg.object_path(i32::from_le_bytes(v[4 + 4 * k..8 + 4 * k].try_into().unwrap()))); }
+        }
+    }
+    out
 }

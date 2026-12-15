@@ -13,6 +13,7 @@
 pub mod anim;
 pub mod blueprint;
 pub mod landscape;
+pub mod material;
 pub mod scene;
 pub mod props;
 pub mod skmesh;

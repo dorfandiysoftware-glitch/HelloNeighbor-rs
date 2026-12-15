@@ -23,6 +23,47 @@ fn c565(c: u16) -> [u8; 3] {
 }
 
 /// Decodes DXT1 (`alpha_block = false`) or DXT5 (`true`) data into RGBA8.
+impl Texture {
+    /// Number of mip levels and the concatenated pixel data of the whole chain (box filtered);
+    /// only for power-of-two sizes, otherwise a single level.
+    pub fn mip_chain(&self) -> (u32, Vec<u8>) {
+        let pot = self.width.is_power_of_two() && self.height.is_power_of_two();
+        let mut data = self.rgba.clone();
+        if !pot { return (1, data) }
+        let mut levels = 1;
+        let mut cur = Texture { width: self.width, height: self.height, format: String::new(), rgba: self.rgba.clone() };
+        while cur.width > 1 && cur.height > 1 {
+            let target = cur.width.max(cur.height) / 2;
+            cur = cur.downscaled(target);
+            data.extend_from_slice(&cur.rgba);
+            levels += 1;
+        }
+        (levels, data)
+    }
+
+    /// Share of pixels that are clearly transparent.
+    pub fn transparent_share(&self) -> f32 {
+        let n = self.rgba.len() / 4;
+        if n == 0 { return 0.0 }
+        self.rgba.chunks_exact(4).filter(|p| p[3] < 128).count() as f32 / n as f32
+    }
+
+    /// Box-filter the image down by powers of two until neither side exceeds `max`.
+    pub fn downscaled(mut self, max: u32) -> Texture {
+        while (self.width > max || self.height > max) && self.width >= 2 && self.height >= 2 {
+            let (w, h) = (self.width as usize / 2, self.height as usize / 2);
+            let ow = self.width as usize;
+            let mut o = vec![0u8; w * h * 4];
+            for y in 0..h { for x in 0..w { for c in 0..4 {
+                let s = |dx: usize, dy: usize| self.rgba[((y * 2 + dy) * ow + x * 2 + dx) * 4 + c] as u32;
+                o[(y * w + x) * 4 + c] = ((s(0, 0) + s(1, 0) + s(0, 1) + s(1, 1) + 2) / 4) as u8;
+            }}}
+            self = Texture { width: w as u32, height: h as u32, format: self.format, rgba: o };
+        }
+        self
+    }
+}
+
 pub fn decode_dxt(data: &[u8], w: usize, h: usize, alpha_block: bool) -> Result<Vec<u8>, String> {
     let bs = if alpha_block { 16 } else { 8 };
     let (bw, bh) = ((w + 3) / 4, (h + 3) / 4);

@@ -184,6 +184,22 @@ pub struct Level {
     pub sosed: Option<Xf>,
     pub skipped_heavy: Vec<String>,
     pub terrain: Result<crate::landscape::Terrain, String>,
+    /// Material object path -> object path of its diffuse texture (`None` when not found).
+    pub material_textures: HashMap<String, Option<String>>,
+    /// Decoded diffuse textures (at most 512 px), by texture object path.
+    pub textures: HashMap<String, crate::texture::Texture>,
+    /// Human readable problems met while resolving materials (for the console).
+    pub material_notes: Vec<String>,
+    /// Diffuse texture of the terrain material candidates: (texture path, texture).
+    pub ground_textures: Vec<(String, crate::texture::Texture)>,
+}
+
+fn load_texture<R: std::io::Read + std::io::Seek>(pak: &mut crate::Pak<R>, index: &HashMap<String, String>, path: &str, max: u32) -> Result<crate::texture::Texture, String> {
+    let name = crate::material::asset_file(index, path).ok_or_else(|| format!("{path}: not in pak"))?.clone();
+    let d = pak.read(&name).map_err(|e| e.to_string())?;
+    let pk = Package::parse(&d).map_err(|e| e.to_string())?;
+    let i = pk.exports.iter().position(|e| pk.object(e.class_index).ends_with("Texture2D")).ok_or("no Texture2D export")?;
+    Ok(crate::texture::parse(&d, &pk, i).map_err(|e| format!("{path}: {e}"))?.downscaled(max))
 }
 
 pub fn load_level<R: std::io::Read + std::io::Seek>(pak: &mut crate::Pak<R>, map: &str, max_triangles: usize) -> Result<Level, String> {
@@ -212,7 +228,38 @@ pub fn load_level<R: std::io::Read + std::io::Seek>(pak: &mut crate::Pak<R>, map
         let m = match m { Some(m) if m.indices.len() / 3 > max_triangles => { skipped_heavy.push(pl.mesh.clone()); None } other => other };
         meshes.insert(pl.mesh.clone(), m);
     }
+    // Materials used by the placed meshes -> diffuse textures.
+    let mut material_textures = HashMap::new();
+    let mut material_notes = Vec::new();
+    let mut textures: HashMap<String, crate::texture::Texture> = HashMap::new();
+    let mut failed: std::collections::HashSet<String> = Default::default();
+    let used: std::collections::BTreeSet<String> = meshes.values().flatten().flat_map(|m| m.materials.iter().cloned()).collect();
+    for mat in used {
+        if mat == "None" || mat.starts_with("/Engine/") { material_textures.insert(mat, None); continue }
+        let Some(tp) = crate::material::diffuse_texture(pak, &index, &mat) else {
+            material_notes.push(format!("{mat}: no diffuse texture found"));
+            material_textures.insert(mat, None);
+            continue;
+        };
+        if !textures.contains_key(&tp) && !failed.contains(&tp) {
+            match load_texture(pak, &index, &tp, 512) { Ok(t) => { textures.insert(tp.clone(), t); } Err(e) => { material_notes.push(e); failed.insert(tp.clone()); } }
+        }
+        material_textures.insert(mat, if textures.contains_key(&tp) { Some(tp) } else { None });
+    }
+    let mut ground_textures = Vec::new();
+    for gp in ["/Game/Decors/Landscape/Ground_materials/ground_inst.ground_inst"] {
+        if let Some(name) = crate::material::asset_file(&index, gp).cloned() {
+            if let Ok(d) = pak.read(&name) {
+                if let Ok(pk) = Package::parse(&d) {
+                    for (_, tp) in crate::material::texture_params(&d, &pk) {
+                        if let Ok(t) = load_texture(pak, &index, &tp, 1024) { ground_textures.push((tp, t)); }
+                    }
+                }
+            }
+        }
+    }
     Ok(Level {
+        material_textures, textures, material_notes, ground_textures,
         placed, meshes, skipped_heavy,
         terrain: crate::landscape::build(&data, &pkg),
         player_start: actor_transforms(&data, &pkg, "PlayerStart").first().map(|x| x.1),
