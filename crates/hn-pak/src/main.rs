@@ -229,6 +229,59 @@ fn main() {
             }
             eprintln!("blueprints read: {ok}, failed: {skipped}");
         }
+        ("pak-materials", 2) => {
+            // pak-materials <pak>: TSV, one line per material or static mesh package.
+            // Material / MaterialInstance*: kind, package, parent (if any), textures it imports, other material imports.
+            // StaticMesh: kind, package, materials in slot order (from the `Materials` array when readable).
+            let mut p = open(&a[1]);
+            let names: Vec<String> = p.entries.iter().filter(|e| e.name.ends_with(".uasset")).map(|e| e.name.clone()).collect();
+            let (mut mats, mut meshes) = (0, 0);
+            for n in names {
+                let Ok(d) = p.read(&n) else { continue };
+                let Ok(pkg) = hn_pak::uasset::Package::parse(&d) else { continue };
+                let classes: Vec<String> = pkg.exports.iter().map(|e| pkg.object(e.class_index)).collect();
+                if let Some(i) = classes.iter().position(|c| c.ends_with("StaticMesh")) {
+                    meshes += 1;
+                    let mut slots = Vec::new();
+                    if let Some(ed) = pkg.export_data(&d, i) {
+                        let (tags, _) = hn_pak::props::read_tags(ed, &pkg);
+                        for t in tags.iter().filter(|t| t.name == "Materials" || t.name == "StaticMaterials") {
+                            let v = &ed[t.start..t.end];
+                            if v.len() >= 4 {
+                                let c = i32::from_le_bytes(v[0..4].try_into().unwrap()).clamp(0, 64) as usize;
+                                if t.size as usize == 4 + 4 * c {
+                                    for k in 0..c { slots.push(pkg.object_path(i32::from_le_bytes(v[4 + 4 * k..8 + 4 * k].try_into().unwrap()))); }
+                                } else {
+                                    slots.push(format!("<{} {} bytes, {} entries>", t.name, t.size, c));
+                                }
+                            }
+                        }
+                    }
+                    if slots.is_empty() {
+                        for (k, im) in pkg.imports.iter().enumerate() {
+                            if pkg.name(im.class_name).contains("Material") { slots.push(format!("(import) {}", pkg.object_path(-(k as i32) - 1))); }
+                        }
+                    }
+                    println!("StaticMesh\t{n}\t{}", slots.join(" | "));
+                } else if let Some(i) = classes.iter().position(|c| c.contains("Material") && !c.contains("Function") && !c.contains("Collection") && !c.contains("Parameter")) {
+                    mats += 1;
+                    let mut tex = Vec::new();
+                    let mut other = Vec::new();
+                    for (k, im) in pkg.imports.iter().enumerate() {
+                        let cls = pkg.name(im.class_name);
+                        let path = pkg.object_path(-(k as i32) - 1);
+                        if cls.starts_with("Texture") { tex.push(path); } else if cls.contains("Material") && !cls.contains("Expression") { other.push(format!("{cls}:{path}")); }
+                    }
+                    let mut desc = Vec::new();
+                    if let Some(ed) = pkg.export_data(&d, i) {
+                        let (tags, _) = hn_pak::props::read_tags(ed, &pkg);
+                        for t in tags.iter().take(40) { desc.push(format!("{}={}", t.name, hn_pak::props::describe(t, ed, &pkg))); }
+                    }
+                    println!("Material\t{n}\t{}\ttex: {}\tother: {}\t{}", classes[i], tex.join(" | "), other.join(" | "), desc.join(" "));
+                }
+            }
+            eprintln!("materials: {mats}, static meshes: {meshes}");
+        }
         ("pak-scene", 3) | ("pak-scene", 5) => {
             // pak-scene <pak> <out.obj> [minZ maxZ]: whole level as one OBJ (cm -> m, Y mirrored for Blender).
             let mut p = open(&a[1]);
